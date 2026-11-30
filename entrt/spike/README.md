@@ -58,7 +58,7 @@ groups, err := client.Group.Query().
 
 | Path | Content |
 | --- | --- |
-| `entrt/spike/gm/gm.go` | The typed layer: handles, a generic client and generic builders over `entrt`. About 280 lines. |
+| `entrt/spike/gm/gm.go` | The typed layer: handles, a generic client and generic builders over `entrt`. About 300 lines. |
 | `examples/startgm/ent/ent.go` | Everything a generator would emit for the schema of `examples/start`. Written by hand. |
 | `examples/startgm/start_test.go` | The flow of `start.go` on this API. |
 
