@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# usage: mkbench.sh [N]
+#
+# Writes a synthetic project of N schemas (default 100; 8 fields and 4 edges
+# each) twice under examples/: bench_master holds the code the current
+# templates generate, bench_spike holds the same project with the root package
+# and the per-type mutation files replaced by shells over entrt.
+set -euo pipefail
+
+n=${1:-100}
+tools="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$tools/../../../examples"
+
+rm -rf bench_master bench_spike
+python3 "$tools/mkschema.py" bench_master/ent/schema "$n"
+go run -mod=mod entgo.io/ent/cmd/ent generate ./bench_master/ent/schema
+cp -r bench_master bench_spike
+grep -rl examples/bench_master bench_spike | xargs sed -i 's#examples/bench_master#examples/bench_spike#g'
+python3 "$tools/gen2.py" bench_spike/ent entgo.io/ent/examples/bench_spike/ent "$n"
+# ent formats what it generates; the shell generator does not.
+gofmt -w bench_spike/ent
+
+for variant in bench_master bench_spike; do
+	mkdir -p "$variant/smoke"
+	for name in smoke_test bench_test; do
+		sed "s#examples/bench_spike#examples/$variant#" "$tools/smoke/$name.go.tmpl" >"$variant/smoke/$name.go"
+	done
+done
+go build ./bench_master/... ./bench_spike/...
