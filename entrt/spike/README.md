@@ -1,8 +1,8 @@
 # Generic runtime spike
 
-This branch is a spike. It shows what ent's generated code looks like when the builder bodies move into a shared runtime and the generated code keeps only structs, descriptors and one-line shells. It is evidence for a plan, not a change to merge.
+This branch is a spike. It compares three ways to move builder bodies into a shared runtime: one-line shells, fluent generic builders and non-fluent generic functions. It is evidence for a plan, not a change to merge.
 
-The spike keeps the exported API of the generated packages. `examples/start/start.go` is unchanged and prints the same output.
+The shell variant keeps the exported API of the generated packages. `examples/start/start.go` is unchanged and prints the same output.
 
 ## What to read
 
@@ -72,9 +72,85 @@ The same synthetic project, all three variants built with Go 1.27.4 on 8 cores:
 | Shells | 215,015 | 21.6 s | 65,782 | 9.0 MB |
 | Handles and generic methods | 43,981 | 12.2 s | 41,693 | 6.3 MB |
 
-The handle variant has 91% fewer generated lines than `master`, but only 35% fewer compiled functions. The root package has 14,391 lines and still compiles 41,693 functions. Each schema type instantiates the generic client, query, create, update, delete and mutation types, and the compiler emits a wrapper for every method of every instantiated type. A fluent builder that returns typed results needs a generic type per schema type, so this cost stays while the API is fluent.
+The handle variant has 91% fewer generated lines than `master`, but only 35% fewer compiled functions. The symbol breakdown under [Non-fluent function API](#non-fluent-function-api) attributes the remaining functions to builder and mutation methods, field and edge handle methods, and other declarations.
 
-Not measured: the compile time of a package that calls this API for many types.
+## Non-fluent function API
+
+[`entrt/spike/fn`](fn/fn.go) uses generic functions and one fixed instantiation of each `entrt` builder it uses. The generated package has no per-schema client, query builder or mutation type. It retains methodless typed schema, field and edge handles. A query source carries its result type and a pointer to the shared query state. It supports traversal without exposing fluent builder methods.
+
+```go
+u, err := fn.Create(ctx, c, Users.Schema, fn.Set(Users.Age, 30), fn.Set(Users.Name, "a8m"))
+groups, err := fn.All(ctx, fn.From(c, Groups.Schema,
+    fn.Where(fn.EQ(Groups.Name, "GitHub")),
+    fn.With(Groups.Users, fn.With(Users.Cars)),
+))
+```
+
+The field value and node types are checked at the call site. Query options carry the source node type, and nested eager-load options carry the edge's target node type. Hooks get `*fn.Mutation` directly and read typed values with `fn.Get`. This API does not require generic methods and builds with Go 1.26.
+
+| Path | Content |
+| --- | --- |
+| [`fn/fn.go`](fn/fn.go) | The functions, typed handles and options, and adapters to `entrt`. |
+| [`examples/startfn/ent`](../../examples/startfn/ent) | The model declarations and typed handles for the getting-started schema. |
+| [`examples/startfn/start_test.go`](../../examples/startfn/start_test.go) | The SQLite flow, including hooks, nested eager loading and traversal. |
+| [`tools/genfn.py`](tools/genfn.py) and [`tools/gencaller.py`](tools/gencaller.py) | The declaration generator and matched caller workloads. |
+
+The generator converts the fluent spike's declarations. It does not integrate with entc. The function API is SQL-only and uses integer entity IDs. It does not provide the full fluent API or expose typed interceptor results. The measurements below do not include runtime throughput, query latency, linked binary size, or a clean build of all packages.
+
+### Generated size and package rebuilds
+
+All four variants use the same synthetic project: 100 schemas, with eight fields and four edges per schema. The measurements use Go 1.27.4 on the same Linux amd64 orb with `GOMAXPROCS=8`. The `master` row uses the unchanged entc templates from `master`. The line counts exclude schema inputs and caller packages. They were taken before adding the temporary cache-miss comments.
+
+| Variant | Generated lines | Non-comment lines |
+| --- | ---: | ---: |
+| `master` | 506,658 | 397,930 |
+| Shells | 215,011 | 131,145 |
+| Fluent handles | 43,973 | 31,495 |
+| Function API | 42,940 | 30,882 |
+
+The timed builds warm the dependencies first and invalidate only the measured package. Each triple lists runs in order. `bench1.sh` counts every text symbol (`T` or `t`) and sums its size in the package archive. Counts and bytes were identical across all three runs of each package. This measures compiled code before linking, including compiler-generated wrappers and inlined closures emitted into the archive.
+
+| Root generated package | Wall (s) | User CPU (s) | Peak RSS (KiB) | Functions | Machine code (bytes) |
+| --- | --- | --- | --- | ---: | ---: |
+| `master` | 26.30, 26.33, 27.47 | 86.45, 87.25, 88.19 | 4,298,796; 4,320,876; 4,330,000 | 63,979 | 19,561,012 |
+| Shells | 20.15, 22.25, 20.60 | 57.04, 58.76, 58.56 | 3,066,660; 2,983,620; 3,115,848 | 65,782 | 8,958,935 |
+| Fluent handles | 11.40, 10.74, 10.90 | 34.63, 33.00, 36.30 | 1,989,788; 1,979,500; 1,892,176 | 41,693 | 6,288,415 |
+| Function API | 2.05, 2.00, 2.12 | 6.73, 6.69, 6.78 | 458,192; 426,972; 457,976 | 6,973 | 1,571,338 |
+
+The caller package has 100 functions, one per schema. Each function creates a node with all eight fields set, queries with one predicate, an order, a limit and two eager-loaded edges, updates one node with a numeric increment, and deletes by predicate.
+
+| Caller variant | Wall (s) | User CPU (s) | Peak RSS (KiB) | Functions | Machine code (bytes) |
+| --- | --- | --- | --- | ---: | ---: |
+| `master` | 2.57, 2.74, 2.74 | 7.41, 7.92, 8.27 | 645,188; 640,812; 646,968 | 8,866 | 1,342,120 |
+| Shells | 3.13, 3.10, 3.11 | 7.47, 6.98, 7.28 | 627,376; 627,740; 642,596 | 7,377 | 1,126,125 |
+| Fluent handles | 7.31, 7.37, 7.62 | 22.17, 21.80, 22.57 | 1,419,616; 1,440,300; 1,420,976 | 28,149 | 3,869,221 |
+| Function API | 1.27, 1.33, 1.34 | 4.10, 4.25, 4.31 | 262,632; 271,136; 263,612 | 5,220 | 1,142,526 |
+
+The caller does not absorb the missing fluent method sets. The function API caller has 81% fewer compiled symbols than the fluent caller. Most of the function API caller's symbols come from generic functions and their option closures, including 1,810 under `fn.Set` and 1,003 under `fn.With`.
+
+### Root archive symbol breakdown
+
+[`tools/nmsummary.py`](tools/nmsummary.py) groups text symbols by the owner and declaration name in `go tool nm` output. A shaped symbol contains `go.shape` in its name. The groups count symbols, not distinct source declarations.
+
+| Symbol group | Fluent functions | Fluent bytes | Fluent shaped | Function API functions | Function API bytes | Function API shaped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| API package functions and closures | 1,212 | 376,301 | 12 | 2,015 | 483,151 | 14 |
+| Compiler and other imported symbols | 278 | 9,488 | 64 | 74 | 7,512 | 64 |
+| Fluent edge methods | 1,604 | 184,639 | 4 | 0 | 0 | 0 |
+| Fluent field methods | 8,080 | 1,415,133 | 80 | 0 | 0 | 0 |
+| Generated package functions and closures | 2,282 | 607,009 | 1 | 1,880 | 558,924 | 1 |
+| Mutation methods | 6,767 | 1,113,239 | 267 | 0 | 0 | 0 |
+| Other runtime helpers and wrappers | 1,698 | 96,225 | 986 | 1,057 | 83,981 | 957 |
+| Per-schema client and schema methods | 1,010 | 110,197 | 10 | 0 | 0 | 0 |
+| Query builder methods | 7,079 | 813,578 | 479 | 11 | 178 | 11 |
+| Runtime field and edge descriptor helpers | 1,935 | 437,241 | 934 | 1,935 | 437,241 | 934 |
+| SQL helpers and closures | 5,102 | 732,050 | 1,020 | 1 | 351 | 0 |
+| Write builder methods | 4,646 | 393,315 | 46 | 0 | 0 | 0 |
+| Total | 41,693 | 6,288,415 | 3,903 | 6,973 | 1,571,338 | 1,981 |
+
+The fluent archive contains 18,700 non-shaped query, write, mutation, client and schema method symbols. For example, it has 100 concrete `(*gm.Query[...]).All` symbols for a method promoted from `entrt.Query`. The handles add another 9,600 concrete method symbols: 8,000 for fields and 1,600 for edges. The field and edge method rows account for 1,599,772 bytes, excluding SQL closures. Package-level functions preserve typed handles without emitting those method sets in the generated package.
+
+In the function API root archive, 2,015 API function symbols come from handle constructors, registration and the shared query factory. The 1,880 generated-package symbols include 1,300 initialization closures, 400 edge binding closures and 100 model `String` methods. The 11 query method symbols all belong to one shape, not to the 100 schemas.
 
 ## Reproduce
 
@@ -90,7 +166,7 @@ python3 ../entrt/spike/tools/loc.py bench_master/ent bench_spike/ent
 go test ./bench_master/smoke ./bench_spike/smoke -run '^$' -bench . -count 3
 ```
 
-With Go 1.27, `mkbench.sh` also writes `examples/bench_gm`:
+With Go 1.27, `mkbench.sh` also writes `examples/bench_gm` and `examples/bench_fn`:
 
 ```sh
 go test ./startgm/
@@ -98,6 +174,22 @@ go test ./startgm/
 python3 ../entrt/spike/tools/loc.py bench_master/ent bench_gm/ent
 go test ./bench_gm/smoke
 ```
+
+To reproduce the four-variant comparison, select Go 1.27.4 and run from `examples/`:
+
+```sh
+export GOTOOLCHAIN=local GOMAXPROCS=8
+go test ./startfn/
+../entrt/spike/tools/mkbench.sh 100
+for variant in master spike gm fn; do
+    python3 ../entrt/spike/tools/loc.py bench_master/ent "bench_$variant/ent"
+    NM_OUTPUT="../.amp/in/orb-backup/$variant-root.nm" ../entrt/spike/tools/bench1.sh "bench_$variant"
+    ../entrt/spike/tools/bench1.sh "bench_$variant" caller
+done
+python3 ../entrt/spike/tools/nmsummary.py ../.amp/in/orb-backup/{gm,fn}-root.nm
+```
+
+To regenerate the checked-in function API example, run `python3 ../entrt/spike/tools/genfn.py startgm/ent startfn/ent` and `gofmt -w startfn/ent` from `examples/`.
 
 `apidump` prints the exported API of the packages it is given, including promoted methods and fields. Run it from the repository root, once per variant, and compare the two outputs:
 

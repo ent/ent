@@ -2,10 +2,10 @@
 # usage: mkbench.sh [N]
 #
 # Writes a synthetic project of N schemas (default 100; 8 fields and 4 edges
-# each) twice under examples/: bench_master holds the code the current
+# each) under examples/: bench_master holds the code the current
 # templates generate, bench_spike holds the same project with the root package
 # and the per-type mutation files replaced by shells over entrt. With Go 1.27
-# it also writes bench_gm, the same project on the handle API of entrt/spike/gm.
+# it also writes bench_gm and bench_fn, the fluent and non-fluent handle APIs.
 set -euo pipefail
 
 n=${1:-100}
@@ -26,6 +26,8 @@ for variant in bench_master bench_spike; do
 	for name in smoke_test bench_test; do
 		sed "s#examples/bench_spike#examples/$variant#" "$tools/smoke/$name.go.tmpl" >"$variant/smoke/$name.go"
 	done
+	python3 "$tools/gencaller.py" "$variant" "$n"
+	gofmt -w "$variant/caller"
 done
 go build ./bench_master/... ./bench_spike/...
 
@@ -42,4 +44,10 @@ python3 "$tools/gengm.py" bench_gm/ent entgo.io/ent/examples/bench_gm/ent "$n"
 gofmt -w bench_gm/ent
 mkdir -p bench_gm/smoke
 cp "$tools/smoke/smoke_gm_test.go.tmpl" bench_gm/smoke/smoke_test.go
-go build ./bench_gm/...
+python3 "$tools/genfn.py" bench_gm/ent bench_fn/ent
+gofmt -w bench_fn/ent
+for variant in bench_gm bench_fn; do
+	python3 "$tools/gencaller.py" "$variant" "$n"
+	gofmt -w "$variant/caller"
+done
+go build ./bench_gm/... ./bench_fn/...
