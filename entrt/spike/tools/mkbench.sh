@@ -4,7 +4,8 @@
 # Writes a synthetic project of N schemas (default 100; 8 fields and 4 edges
 # each) twice under examples/: bench_master holds the code the current
 # templates generate, bench_spike holds the same project with the root package
-# and the per-type mutation files replaced by shells over entrt.
+# and the per-type mutation files replaced by shells over entrt. With Go 1.27
+# it also writes bench_gm, the same project on the handle API of entrt/spike/gm.
 set -euo pipefail
 
 n=${1:-100}
@@ -27,3 +28,18 @@ for variant in bench_master bench_spike; do
 	done
 done
 go build ./bench_master/... ./bench_spike/...
+
+# The handle API of entrt/spike/gm calls generic methods, which need Go 1.27.
+if [[ "$(go env GOVERSION)" < "go1.27" ]]; then
+	echo "skipping bench_gm: $(go env GOVERSION) has no generic methods"
+	exit 0
+fi
+rm -rf bench_gm
+cp -r bench_spike bench_gm
+rm -rf bench_gm/smoke
+grep -rl examples/bench_spike bench_gm | xargs sed -i 's#examples/bench_spike#examples/bench_gm#g'
+python3 "$tools/gengm.py" bench_gm/ent entgo.io/ent/examples/bench_gm/ent "$n"
+gofmt -w bench_gm/ent
+mkdir -p bench_gm/smoke
+cp "$tools/smoke/smoke_gm_test.go.tmpl" bench_gm/smoke/smoke_test.go
+go build ./bench_gm/...

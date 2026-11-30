@@ -1,0 +1,50 @@
+//go:build go1.27
+
+package smoke
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"entgo.io/ent/entrt/spike/gm"
+	. "entgo.io/ent/examples/bench_gm/ent"
+	_ "github.com/mattn/go-sqlite3"
+)
+
+func TestSmoke(t *testing.T) {
+	ctx := context.Background()
+	client, err := Open("sqlite3", "file:smoke?mode=memory&cache=shared&_fk=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Schema.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1, 0)
+	p := client.T000.Create().Set(T000s.Age, 1).Set(T000s.Score, 1.5).Set(T000s.Active, true).Set(T000s.CreatedAt, now).
+		Set(T000s.City, "a").Set(T000s.Zip, "z").Set(T000s.Rank, 1).SaveX(ctx)
+	pal := client.T002.Create().Set(T002s.Name, "pal").Set(T002s.Age, 1).Set(T002s.Score, 1).Set(T002s.Active, false).Set(T002s.CreatedAt, now).
+		Set(T002s.City, "a").Set(T002s.Zip, "z").Set(T002s.Rank, 1).Link(T002s.Fans, p).SaveX(ctx)
+	for i := 0; i < 3; i++ {
+		client.T001.Create().Set(T001s.Name, fmt.Sprint("kid", i)).Set(T001s.Age, i).Set(T001s.Score, 2).Set(T001s.Active, true).Set(T001s.CreatedAt, now).
+			Set(T001s.City, "a").Set(T001s.Zip, "z").Set(T001s.Rank, i).Link(T001s.Parent, p).SaveX(ctx)
+	}
+	got := client.T000.Query().
+		With(T000s.Kids, func(q *gm.Query[*T001, int]) { q.Order(T001s.Name.Asc()).With(T001s.Parent) }).
+		With(T000s.Pals).
+		OnlyX(ctx)
+	if got.Name != "unknown" || got.Score != 1.5 || !got.Active || len(got.Edges.Kids) != 3 || got.Edges.Kids[2].Name != "kid2" ||
+		got.Edges.Kids[0].Edges.Parent.ID != p.ID || len(got.Edges.Pals) != 1 || got.Edges.Pals[0].ID != pal.ID {
+		t.Fatalf("unexpected: %v %v", got, got.Edges)
+	}
+	if n := client.T001.Update().Where(T001s.Name.NEQ("")).Add(T001s.Rank, 10).SaveX(ctx); n != 3 {
+		t.Fatal(n)
+	}
+	ranks, err := client.T001.Query().Order(T001s.Rank.Asc()).Pluck(ctx, T001s.Rank)
+	if err != nil || fmt.Sprint(ranks) != "[10 11 12]" {
+		t.Fatal(ranks, err)
+	}
+}
