@@ -377,6 +377,37 @@ Count method symbols with the root prefix followed by `.(*T000` and check that `
 
 The overlays are diagnostic controls, not safe optimizations. They change interface checks or the linker's treatment of code that applications can use.
 
+## SQLite runtime profile
+
+The typed function API with sibling handle packages (`31c201507`) was slower than the stock fluent generator in three SQLite workloads. The measurements use Go 1.27.4, Linux amd64, eight logical CPUs, and the 100-schema fixture. Each row compares the medians of ten paired 2-second runs. The runner alternates variant order.
+
+| Workload | Stock wall time/op | Typed wall time/op | Change | Stock → typed bytes/op | Stock → typed allocs/op |
+|---|---:|---:|---:|---:|---:|
+| Query all | 19.007112 ms | 21.537528 ms | +13.31% (p=.001) | 3,950,489 → 3,790,572 | 114,356 → 114,359 |
+| Query with edges | 20.8767435 ms | 24.045454 ms | +15.18% (p<.001) | 4,513,136 → 4,480,734 | 124,705 → 124,739 |
+| Create and update | 98.018 µs | 110.825 µs | +13.07% (p<.001) | 11,812 → 12,572 | 288 → 291 |
+
+Fixed-iteration CPU profiles exclude setup, background GC, and unrelated stacks. CPU samples measure time on CPU, not wall time. The SQLite-driver column includes cgo; the cgo column is a subset.
+
+| Workload | Stock → typed driver CPU/op | Stock → typed cgo CPU/op | Stock → typed non-driver foreground CPU/op | Stock → typed row binding CPU/op |
+|---|---:|---:|---:|---:|
+| Query all | 14.673 → 13.713 ms | 9.274 → 9.214 ms | 5.448 → 7.290 ms | 2.203 → 3.930 ms |
+| Query with edges | 14.517 → 13.886 ms | 10.183 → 9.307 ms | 7.154 → 9.217 ms | 1.932 → 4.428 ms |
+| Create and update | 70.90 → 68.34 µs | 58.96 → 56.21 µs | 40.87 → 49.19 µs | 0.98 → 2.48 µs |
+
+Repeated column-name lookups account for 1.870 ms/op of typed query-all CPU and 2.018 ms/op with edges. They are the largest measured cost in row binding. Eager join CPU excluding descendant queries rises from 0.862 to 1.084 ms/op. For writes, row binding, mutation construction and application, and SQL spec construction all contribute; none alone explains the 8.32 µs/op non-driver increase.
+
+Separate eight-run, one-second controls compared the same typed workloads. Moving handles to sibling packages did not show a timing difference in any workload (p≥.328). An uncommitted overlay that cached column descriptors per query reduced query-all time from 21.86 to 19.99 ms/op (−8.58%, p<.001), but did not establish an eager-query improvement (23.01 to 22.44 ms/op, p=.328). An overlay that removed redundant field resets and allocated mutation bookkeeping maps lazily reduced write allocations from 291 to 286 per operation and bytes/op by 1.90%, without a timing improvement (106.9 to 110.4 µs/op, p=.382). Both overlays preserved the API and kept 8,673 root and 2,796 caller compiled functions. Neither overlay is included. No other SQL driver was measured.
+
+Use `benchstat` from `golang.org/x/perf` for the paired summary. Run from `examples/`:
+
+```sh
+export GOTOOLCHAIN=local GOMAXPROCS=8
+../entrt/spike/tools/mkbench.sh 100
+../entrt/spike/tools/benchruntime.sh /path/to/results
+python3 ../entrt/spike/tools/runtimeprofile.py /path/to/results
+```
+
 ## Reproduce
 
 Run from `examples/`. The benchmark project is written to `examples/bench_master` and `examples/bench_spike`, which Git ignores.
