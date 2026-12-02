@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/internal/schematype"
 
 	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/go/packages"
@@ -85,14 +86,15 @@ func (c *Config) Load() (*SchemaSpec, error) {
 	if err != nil {
 		return nil, fmt.Errorf("entc/load: format template: %w", err)
 	}
-	if err := os.MkdirAll(".entc", os.ModePerm); err != nil {
+	dir, err := os.MkdirTemp(".", ".entc-")
+	if err != nil {
 		return nil, err
 	}
-	target := fmt.Sprintf(".entc/%s.go", filename(spec.PkgPath))
+	defer os.RemoveAll(dir)
+	target := filepath.Join(dir, filename(spec.PkgPath)+".go")
 	if err := os.WriteFile(target, buf, 0644); err != nil {
 		return nil, fmt.Errorf("entc/load: write file %s: %w", target, err)
 	}
-	defer os.RemoveAll(".entc")
 	out, err := gorun(target, c.BuildFlags)
 	if err != nil {
 		return nil, err
@@ -346,6 +348,9 @@ func gocmd(command, target string, buildFlags []string) (string, error) {
 	args = append(args, buildFlags...)
 	args = append(args, target)
 	cmd := exec.Command("go", args...)
+	if command == "run" {
+		cmd.Env = append(cmd.Environ(), schematype.LoaderEnv+"=1")
+	}
 	stderr := bytes.NewBuffer(nil)
 	stdout := bytes.NewBuffer(nil)
 	cmd.Stderr = stderr

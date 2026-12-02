@@ -5,7 +5,9 @@
 package load
 
 import (
+	"reflect"
 	"testing"
+	"time"
 
 	"entgo.io/ent/schema/field"
 
@@ -22,6 +24,21 @@ func TestLoad(t *testing.T) {
 	require.Equal(t, "Group", spec.Schemas[0].Name, "ordered alphabetically")
 	require.Equal(t, "Tag", spec.Schemas[1].Name)
 	require.Equal(t, "User", spec.Schemas[2].Name)
+}
+
+func TestLoadLegacyMethods(t *testing.T) {
+	spec, err := (&Config{Path: "./testdata/methods"}).Load()
+	require.NoError(t, err)
+	require.Len(t, spec.Schemas, 1)
+	require.Len(t, spec.Schemas[0].Fields, 1)
+	info := spec.Schemas[0].Fields[0].Info
+	r := info.RType
+	require.Len(t, r.Methods, 4)
+	require.Equal(t, []*field.RType{{Ident: "[]string", Kind: reflect.Slice}}, r.Methods["Slice"].In)
+	require.Equal(t, []*field.RType{{Ident: "*time.Time", Kind: reflect.Ptr}}, r.Methods["Pointer"].In)
+	require.True(t, r.Implements(reflect.TypeFor[interface{ Slice([]int) }]()))
+	require.False(t, r.Implements(reflect.TypeFor[interface{ Pointer(*time.Time) }]()))
+	require.True(t, info.ValueScanner())
 }
 
 func TestLoadWrongPath(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"entgo.io/ent/internal/schematype"
 	"entgo.io/ent/schema"
 
 	"github.com/google/uuid"
@@ -1655,10 +1656,11 @@ func (d *Descriptor) goType(typ any) {
 			Name:    tv.Name(),
 			Ident:   tv.String(),
 			PkgPath: tv.PkgPath(),
-			Methods: make(map[string]struct{ In, Out []*RType }, t.NumMethod()),
 		},
 	}
-	methods(t, info.RType)
+	if schematype.Generator.Record {
+		info.RType.Methods = methods(t)
+	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Ptr, reflect.Map:
 		info.Nillable = true
@@ -1711,27 +1713,19 @@ func pkgName(ident string) string {
 	return s
 }
 
-func methods(t reflect.Type, rtype *RType) {
-	// For type T, add methods with
-	// pointer receiver as well (*T).
-	if t.Kind() != reflect.Ptr {
-		t = reflect.PtrTo(t)
-	}
-	n := t.NumMethod()
-	for i := 0; i < n; i++ {
-		m := t.Method(i)
-		in := make([]*RType, m.Type.NumIn()-1)
-		for j := range in {
-			arg := m.Type.In(j + 1)
-			in[j] = &RType{Name: arg.Name(), Ident: arg.String(), Kind: arg.Kind(), PkgPath: arg.PkgPath()}
+func methods(t reflect.Type) map[string]struct{ In, Out []*RType } {
+	methods := make(map[string]struct{ In, Out []*RType }, t.NumMethod())
+	convert := func(types []reflect.Type) []*RType {
+		rtypes := make([]*RType, len(types))
+		for i, t := range types {
+			rtypes[i] = &RType{Name: t.Name(), Ident: t.String(), Kind: t.Kind(), PkgPath: t.PkgPath()}
 		}
-		out := make([]*RType, m.Type.NumOut())
-		for j := range out {
-			ret := m.Type.Out(j)
-			out[j] = &RType{Name: ret.Name(), Ident: ret.String(), Kind: ret.Kind(), PkgPath: ret.PkgPath()}
-		}
-		rtype.Methods[m.Name] = struct{ In, Out []*RType }{in, out}
+		return rtypes
 	}
+	schematype.Generator.Methods(t, func(name string, in, out []reflect.Type) {
+		methods[name] = struct{ In, Out []*RType }{convert(in), convert(out)}
+	})
+	return methods
 }
 
 func (d *Descriptor) checkDefaultFunc(expectType reflect.Type) {
