@@ -36,8 +36,9 @@ type Config struct {
 // registry holds the hooks and interceptors per node type. It is shared
 // by pointer between a client and the transactional clients derived from it.
 type registry struct {
-	hooks  map[*Node][]ent.Hook
-	inters map[*Node][]ent.Interceptor
+	hooks     map[*Node][]ent.Hook
+	inters    map[*Node][]ent.Interceptor
+	observers map[*Node][]nodeObserver
 }
 
 // NewConfig returns a new config that logs with the given function.
@@ -74,10 +75,20 @@ func Intercept(c *Config, n *Node, inters ...ent.Interceptor) {
 }
 
 // Hooks returns the mutation hooks of the given node type.
-func Hooks(c *Config, n *Node) []ent.Hook { return c.reg.hooks[n] }
+func Hooks(c *Config, n *Node) []ent.Hook {
+	if h := c.reg.hooks[nil]; len(h) > 0 {
+		return append(append([]ent.Hook(nil), h...), c.reg.hooks[n]...)
+	}
+	return c.reg.hooks[n]
+}
 
 // Interceptors returns the query interceptors of the given node type.
-func Interceptors(c *Config, n *Node) []ent.Interceptor { return c.reg.inters[n] }
+func Interceptors(c *Config, n *Node) []ent.Interceptor {
+	if in := c.reg.inters[nil]; len(in) > 0 {
+		return append(append([]ent.Interceptor(nil), in...), c.reg.inters[n]...)
+	}
+	return c.reg.inters[n]
+}
 
 type (
 	// Node is the runtime descriptor of a schema type. It is plain

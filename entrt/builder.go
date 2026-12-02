@@ -95,10 +95,15 @@ func defaults(node *Node, m ent.Mutation) {
 
 // createSpec returns the new node and its creation spec.
 func createSpec(m NodeMut) (any, *sqlgraph.CreateSpec) {
+	ns := m.nodeState()
+	n := ns.node.New(ns.cfg)
+	return n, createSpecFor(m, n)
+}
+
+func createSpecFor(m NodeMut, n any) *sqlgraph.CreateSpec {
 	var (
 		ns   = m.nodeState()
 		node = ns.node
-		n    = node.New(ns.cfg)
 		spec = sqlgraph.NewCreateSpec(node.Table, node.idSpec())
 	)
 	if node.ID.Type == field.TypeUUID {
@@ -115,7 +120,7 @@ func createSpec(m NodeMut) (any, *sqlgraph.CreateSpec) {
 			spec.Edges = append(spec.Edges, e.spec(ids))
 		}
 	}
-	return n, spec
+	return spec
 }
 
 // created records the database ID on the node and its mutation.
@@ -318,34 +323,42 @@ func updateNodes(ctx context.Context, m NodeMut) (ent.Value, error) {
 func updateNode(fields []string) func(context.Context, NodeMut) (ent.Value, error) {
 	return func(ctx context.Context, m NodeMut) (ent.Value, error) {
 		ns := m.nodeState()
-		spec, err := updateSpec(m)
-		if err != nil {
+		n := ns.node.New(ns.cfg)
+		if err := updateNodeInto(ctx, m, fields, n); err != nil {
 			return nil, err
 		}
-		if ns.id == nil {
-			return nil, &ValidationError{Name: "id", err: fmt.Errorf(`ent: missing "%s.id" for update`, ns.node.Type)}
-		}
-		spec.Node.ID.Value = ns.id
-		if len(fields) > 0 {
-			spec.Node.Columns = []string{ns.node.ID.Name}
-			for _, f := range fields {
-				if _, ok := ns.node.byName[f]; !ok {
-					return nil, &ValidationError{Name: f, err: fmt.Errorf("ent: invalid field %q for query", f)}
-				}
-				if f != ns.node.ID.Name {
-					spec.Node.Columns = append(spec.Node.Columns, f)
-				}
-			}
-		}
-		n := ns.node.New(ns.cfg)
-		spec.ScanValues = ns.node.scanValues
-		spec.Assign = func(columns []string, values []any) error { return ns.node.assignValues(n, columns, values) }
-		if err := sqlgraph.UpdateNode(ctx, ns.cfg.driver, spec); err != nil {
-			return nil, updateError(ns.node, err)
-		}
-		ns.done = true
 		return n, nil
 	}
+}
+
+func updateNodeInto(ctx context.Context, m NodeMut, fields []string, n any) error {
+	ns := m.nodeState()
+	spec, err := updateSpec(m)
+	if err != nil {
+		return err
+	}
+	if ns.id == nil {
+		return &ValidationError{Name: "id", err: fmt.Errorf(`ent: missing "%s.id" for update`, ns.node.Type)}
+	}
+	spec.Node.ID.Value = ns.id
+	if len(fields) > 0 {
+		spec.Node.Columns = []string{ns.node.ID.Name}
+		for _, f := range fields {
+			if _, ok := ns.node.byName[f]; !ok {
+				return &ValidationError{Name: f, err: fmt.Errorf("ent: invalid field %q for query", f)}
+			}
+			if f != ns.node.ID.Name {
+				spec.Node.Columns = append(spec.Node.Columns, f)
+			}
+		}
+	}
+	spec.ScanValues = ns.node.scanValues
+	spec.Assign = func(columns []string, values []any) error { return ns.node.assignValues(n, columns, values) }
+	if err := sqlgraph.UpdateNode(ctx, ns.cfg.driver, spec); err != nil {
+		return updateError(ns.node, err)
+	}
+	ns.done = true
+	return nil
 }
 
 // Update is the builder for updating T entities.

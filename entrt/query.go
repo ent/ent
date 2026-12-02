@@ -9,6 +9,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"reflect"
 
@@ -42,8 +43,33 @@ type (
 		// run executes the query through the interceptors of the builder and
 		// returns the nodes type-erased. It is installed by the typed builder.
 		run func(context.Context, ...queryHook) ([]any, error)
+		// runEager retains the typed slice and erases only elements at the join boundary.
+		runEager func(context.Context, *qstate, ...queryHook) (rowSet, error)
 	}
 )
+
+type rowSet struct {
+	len int
+	all iter.Seq2[int, any]
+}
+
+func rowsOf[N any](nodes []N) rowSet {
+	return rowSet{len(nodes), func(yield func(int, any) bool) {
+		for i, n := range nodes {
+			if !yield(i, n) {
+				return
+			}
+		}
+	}}
+}
+
+func (q *qstate) eagerRows(ctx context.Context, hooks ...queryHook) (rowSet, error) {
+	if q.runEager != nil {
+		return q.runEager(ctx, q, hooks...)
+	}
+	nodes, err := q.run(ctx, hooks...)
+	return rowsOf(nodes), err
+}
 
 func (q *qstate) queryState() *qstate { return q }
 
@@ -150,8 +176,12 @@ func (q *qstate) selector(context.Context) *sql.Selector {
 
 // nodes queries the nodes and eager-loads their edges.
 func (q *qstate) nodes(ctx context.Context, hooks ...queryHook) ([]any, error) {
+	return queryRows(ctx, q, q.node.New, hooks...)
+}
+
+func queryRows[N any](ctx context.Context, q *qstate, newNode func(*Config) N, hooks ...queryHook) ([]N, error) {
 	var (
-		nodes   = []any{}
+		nodes   = []N{}
 		spec    = q.spec()
 		withFKs = q.withFKs
 		loaded  = make([]bool, len(q.node.Edges))
@@ -169,7 +199,7 @@ func (q *qstate) nodes(ctx context.Context, hooks ...queryHook) ([]any, error) {
 	}
 	spec.ScanValues = q.node.scanValues
 	spec.Assign = func(columns []string, values []any) error {
-		n := q.node.New(q.cfg)
+		n := newNode(q.cfg)
 		nodes = append(nodes, n)
 		copy(q.node.Loaded(n), loaded)
 		return q.node.assignValues(n, columns, values)
@@ -183,14 +213,53 @@ func (q *qstate) nodes(ctx context.Context, hooks ...queryHook) ([]any, error) {
 	if len(nodes) == 0 {
 		return nodes, nil
 	}
+	var owners rowSet
 	for i, e := range q.node.Edges {
 		if i < len(q.with) && q.with[i] != nil {
-			if err := q.load(ctx, e, q.with[i], nodes); err != nil {
+			if owners.all == nil {
+				owners = rowsOf(nodes)
+			}
+			if err := q.load(ctx, e, q.with[i], owners); err != nil {
 				return nil, err
 			}
 		}
 	}
 	return nodes, nil
+}
+
+// AllNodes runs a typed node query without copying rows out of an erased slice.
+func AllNodes[N any](ctx context.Context, q Querier, alloc func(*Config) N) ([]N, error) {
+	return allNodes(ctx, q, alloc, ent.OpQueryAll)
+}
+
+// OnlyNode returns one typed node or a cardinality error.
+func OnlyNode[N any](ctx context.Context, q Querier, alloc func(*Config) N) (N, error) {
+	st := q.queryState()
+	limit := 2
+	st.ctx.Limit = &limit
+	nodes, err := allNodes(ctx, q, alloc, ent.OpQueryOnly)
+	if err != nil {
+		return zero[N](), err
+	}
+	switch len(nodes) {
+	case 1:
+		return nodes[0], nil
+	case 0:
+		return zero[N](), &NotFoundError{st.node.Label}
+	default:
+		return zero[N](), &NotSingularError{st.node.Label}
+	}
+}
+
+func allNodes[N any](ctx context.Context, q Querier, alloc func(*Config) N, op string) ([]N, error) {
+	st := q.queryState()
+	ctx = setContextOp(ctx, st.ctx, op)
+	if err := st.prepare(ctx); err != nil {
+		return nil, err
+	}
+	return runRows(ctx, st, func(ctx context.Context, root *qstate) ([]N, error) {
+		return queryRows(ctx, root, alloc)
+	})
 }
 
 func isFK(n *Node, f *Field) bool {
@@ -209,9 +278,9 @@ func (e *Edge) ownFK() bool {
 
 // load eager-loads the given edge for the nodes. One implementation
 // per relation kind replaces a generated function per edge.
-func (q *qstate) load(ctx context.Context, e *Edge, tq *qstate, nodes []any) error {
+func (q *qstate) load(ctx context.Context, e *Edge, tq *qstate, nodes rowSet) error {
 	if e.init != nil {
-		for _, n := range nodes {
+		for _, n := range nodes.all {
 			e.init(n)
 		}
 	}
@@ -220,8 +289,8 @@ func (q *qstate) load(ctx context.Context, e *Edge, tq *qstate, nodes []any) err
 		return q.loadM2M(ctx, e, tq, nodes)
 	case e.ownFK():
 		byFK := make(map[any][]any)
-		ids := make([]any, 0, len(nodes))
-		for _, n := range nodes {
+		ids := make([]any, 0, nodes.len)
+		for _, n := range nodes.all {
 			fk, ok := e.FK.get(n)
 			if !ok {
 				continue
@@ -235,11 +304,11 @@ func (q *qstate) load(ctx context.Context, e *Edge, tq *qstate, nodes []any) err
 			return nil
 		}
 		tq.predicates = append(tq.predicates, sql.FieldIn(e.Target.ID.Name, ids...))
-		neighbors, err := tq.run(ctx)
+		neighbors, err := tq.eagerRows(ctx)
 		if err != nil {
 			return err
 		}
-		for _, nb := range neighbors {
+		for _, nb := range neighbors.all {
 			id, _ := e.Target.ID.get(nb)
 			owners, ok := byFK[id]
 			if !ok {
@@ -251,9 +320,9 @@ func (q *qstate) load(ctx context.Context, e *Edge, tq *qstate, nodes []any) err
 		}
 		return nil
 	default:
-		byID := make(map[any]any, len(nodes))
-		fks := make([]driver.Value, 0, len(nodes))
-		for _, n := range nodes {
+		byID := make(map[any]any, nodes.len)
+		fks := make([]driver.Value, 0, nodes.len)
+		for _, n := range nodes.all {
 			id, _ := q.node.ID.get(n)
 			fks = append(fks, id)
 			byID[id] = n
@@ -263,11 +332,11 @@ func (q *qstate) load(ctx context.Context, e *Edge, tq *qstate, nodes []any) err
 		tq.predicates = append(tq.predicates, func(s *sql.Selector) {
 			s.Where(sql.InValues(s.C(column), fks...))
 		})
-		neighbors, err := tq.run(ctx)
+		neighbors, err := tq.eagerRows(ctx)
 		if err != nil {
 			return err
 		}
-		for _, nb := range neighbors {
+		for _, nb := range neighbors.all {
 			fk, ok := e.FK.get(nb)
 			if !ok {
 				id, _ := e.Target.ID.get(nb)
@@ -283,17 +352,17 @@ func (q *qstate) load(ctx context.Context, e *Edge, tq *qstate, nodes []any) err
 	}
 }
 
-func (q *qstate) loadM2M(ctx context.Context, e *Edge, tq *qstate, nodes []any) error {
+func (q *qstate) loadM2M(ctx context.Context, e *Edge, tq *qstate, nodes rowSet) error {
 	var (
-		edgeIDs = make([]driver.Value, len(nodes))
-		byID    = make(map[any]any, len(nodes))
+		edgeIDs = make([]driver.Value, nodes.len)
+		byID    = make(map[any]any, nodes.len)
 		nids    = make(map[any]map[any]struct{})
 		in, out = 1, 0 // join-table columns of the target and of this node.
 	)
 	if e.Inverse {
 		in, out = 0, 1
 	}
-	for i, n := range nodes {
+	for i, n := range nodes.all {
 		id, _ := q.node.ID.get(n)
 		edgeIDs[i], byID[id] = id, n
 	}
@@ -309,7 +378,7 @@ func (q *qstate) loadM2M(ctx context.Context, e *Edge, tq *qstate, nodes []any) 
 	if err := tq.prepare(ctx); err != nil {
 		return err
 	}
-	neighbors, err := tq.run(ctx, func(_ context.Context, spec *sqlgraph.QuerySpec) {
+	neighbors, err := tq.eagerRows(ctx, func(_ context.Context, spec *sqlgraph.QuerySpec) {
 		assign, values := spec.Assign, spec.ScanValues
 		spec.ScanValues = func(columns []string) ([]any, error) {
 			vs, err := values(columns[1:])
@@ -331,7 +400,7 @@ func (q *qstate) loadM2M(ctx context.Context, e *Edge, tq *qstate, nodes []any) 
 	if err != nil {
 		return err
 	}
-	for _, nb := range neighbors {
+	for _, nb := range neighbors.all {
 		id, _ := e.Target.ID.get(nb)
 		owners, ok := nids[id]
 		if !ok {
@@ -405,6 +474,9 @@ func (q *qstate) ids(ctx context.Context, v any) error {
 		return scanSelector(ctx, root, root.selector(ctx), v)
 	})
 }
+
+// ScanIDs scans the identifiers of a query into a slice of the schema's ID type.
+func ScanIDs(ctx context.Context, q Querier, v any) error { return q.queryState().ids(ctx, v) }
 
 func scanSelector(ctx context.Context, q *qstate, selector *sql.Selector, v any) error {
 	if err := selector.Err(); err != nil {
@@ -518,6 +590,25 @@ func (q *Query[N, ID, P, O, Q]) bind() {
 			erased[i] = typed[i]
 		}
 		return erased, nil
+	}
+}
+
+// InitSharedQuery initializes the function API's shared query state.
+func InitSharedQuery[N any, ID any, P, O ~func(*sql.Selector), Q ent.Query](q *Query[N, ID, P, O, Q], self Q, cfg *Config, node *Node) {
+	q.qstate = qstate{
+		cfg: cfg, node: node, self: self,
+		ctx: &ent.QueryContext{Type: node.Type}, inters: Interceptors(cfg, node),
+	}
+	q.this = self
+}
+
+// BindEager installs a node type's eager query runner without a typed builder.
+func BindEager[N any](q Querier, alloc func(*Config) N) {
+	q.queryState().runEager = func(ctx context.Context, st *qstate, hooks ...queryHook) (rowSet, error) {
+		nodes, err := runRows(ctx, st, func(ctx context.Context, root *qstate) ([]N, error) {
+			return queryRows(ctx, root, alloc, hooks...)
+		})
+		return rowsOf(nodes), err
 	}
 }
 

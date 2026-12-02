@@ -86,20 +86,41 @@ groups, err := fn.All(ctx, fn.From(c, Groups.Schema,
 ))
 ```
 
-The field value and node types are checked at the call site. Query options carry the source node type, and nested eager-load options carry the edge's target node type. Hooks get `*fn.Mutation` directly and read typed values with `fn.Get`. This API does not require generic methods and builds with Go 1.26.
+The field value, node and identifier types are checked at the call site. The schema handle carries the ID type, so the caller does not pass an ID field separately to `GetID` or `IDs`. Query options carry the source node type, and nested eager-load options carry the edge's target node type.
+
+```go
+p, err := fn.GetID(ctx, c, Projects.Schema, projectID) // projectID is uuid.UUID
+ids, err := fn.IDs(ctx, fn.Neighbors(c, p, Projects.Members)) // []int
+u, err := fn.UpdateOne(ctx, c, Users.Schema, user, fn.Add(Users.Age, 1))
+```
+
+`All`, `Only`, `Create` and `UpdateOne` return typed nodes from the runtime. Eager loads retain typed slices and pass a view of the slice to the relation loader. The loader still uses erased descriptors to scan fields and match heterogeneous rows. It does not copy a result slice to or from `[]any`.
+
+`fn.Use` registers a hook with a typed `fn.Mutation[N, ID]`. `fn.Get`, `fn.SetField` and `fn.MutationID` read or change that mutation without exposing fields of other schemas. `fn.Intercept` accepts a typed query callback and a typed `[]N` result callback. It runs for direct queries and eager loads, but not for `Count`, `IDs` or `Pluck`. `fn.UseAll` and `fn.InterceptAll` retain the `ent.Mutation` and `ent.Query` interfaces. Node-returning operations use the typed result produced by the terminal operation rather than a replacement returned by a middleware callback.
+
+```go
+fn.Intercept(c, Users.Schema, func(_ context.Context, q fn.Source[*User, int]) error {
+    fn.Apply(q, fn.Where(fn.EQ(Users.Age, 30)))
+    return nil
+}, func(_ context.Context, users []*User) error {
+    return nil // Observe the typed result here.
+})
+```
+
+`fn.Add` returns an update-only change. `fn.Create` accepts setters and links; `fn.Update` and `fn.UpdateOne` also accept increments. The runtime still validates field values and relationship constraints and rejects primary key writes after creation. This API does not require generic methods and builds with Go 1.26.
 
 | Path | Content |
 | --- | --- |
 | [`fn/fn.go`](fn/fn.go) | The functions, typed handles and options, and adapters to `entrt`. |
-| [`examples/startfn/ent`](../../examples/startfn/ent) | The model declarations and typed handles for the getting-started schema. |
-| [`examples/startfn/start_test.go`](../../examples/startfn/start_test.go) | The SQLite flow, including hooks, nested eager loading and traversal. |
-| [`tools/genfn.py`](tools/genfn.py) and [`tools/gencaller.py`](tools/gencaller.py) | The declaration generator and matched caller workloads. |
+| [`examples/startfn/ent`](../../examples/startfn/ent) | Generated models, migration tables and handles for the getting-started schema and its UUID extension. |
+| [`examples/startfn/start_test.go`](../../examples/startfn/start_test.go) | SQLite checks for hooks, interceptors and typed traversal and eager loading across UUID and integer IDs. |
+| [`tools/genfn`](tools/genfn) and [`tools/gencaller.py`](tools/gencaller.py) | The declaration generator and matched caller workloads. |
 
-The measured Python pipeline converts the fluent spike's declarations and uses integer entity IDs. The function API is SQL-only. It does not provide the full fluent API or expose typed interceptor results. The measurements below do not include runtime throughput, query latency, linked binary size, or a clean build of all packages.
+The function API is SQL only and does not provide the complete fluent API. The synthetic compile workload uses integer IDs for every variant.
 
 ### Direct generation prototype
 
-[`tools/genfn`](tools/genfn) loads the Go schema into an entc graph once. It generates models, typed handles and a minimal SQL client from that graph, and uses the existing entc templates for migration, schema metadata, defaults and validators. It does not generate or rewrite the fluent API. The Python generator remains in place for the existing benchmark pipeline.
+[`tools/genfn`](tools/genfn) loads the Go schema into an entc graph once. It generates models, typed handles and a minimal SQL client from that graph, and uses the existing entc templates for migration, schema metadata, defaults and validators. It does not generate or rewrite the fluent API. Both `mkbench.sh` and the checked-in example use this generator.
 
 From `examples/`, generate into a fresh output directory:
 
@@ -119,7 +140,7 @@ On the 100-schema workload, generation took 1.74, 1.46 and 1.39 s with `genfn`, 
 
 [Buf's plugin protocol](https://buf.build/blog/missing-guide-to-protobuf-plugins) gives each emitter compiled descriptors, not another emitter's source. This prototype uses the same separation in-process with `*gen.Graph`. Buf can also run independent plugin invocations concurrently. This prototype retains entc's existing parallel formatting and does not add concurrency, a plugin protocol, or a graph cache.
 
-### Generated size and package rebuilds
+### Original four-variant measurements
 
 All four variants use the same synthetic project: 100 schemas, with eight fields and four edges per schema. The measurements use Go 1.27.4 on the same Linux amd64 orb with `GOMAXPROCS=8`. The `master` row uses the unchanged entc templates from `master`. The line counts exclude schema inputs and caller packages. They were taken before adding the temporary cache-miss comments.
 
@@ -174,6 +195,69 @@ The fluent archive contains 18,700 non-shaped query, write, mutation, client and
 
 In the function API root archive, 2,015 API function symbols come from handle constructors, registration and the shared query factory. The 1,880 generated-package symbols include 1,300 initialization closures, 400 edge binding closures and 100 model `String` methods. The 11 query method symbols all belong to one shape, not to the 100 schemas.
 
+### Typed function API rebuilds
+
+The synthetic project has 100 integer-ID schemas with eight fields and four edges each. The UUID-capable baseline is `743dd6276`. The typed API uses the same direct generator as that baseline, so the budget comparison does not mix generator layouts. Both direct outputs fit the budget of 9,000 root and 7,000 caller text symbols. The typed schema handle did not require a per-schema generic method set. Passing a separate typed ID field to lookup and projection would make more call sites carry the ID handle; the measurements compare whole revisions, not that alternative in isolation.
+
+| Function API output | Generated lines | Non-comment lines |
+| --- | ---: | ---: |
+| Original Python rewrite `85d1324dd` | 42,940 | 30,882 |
+| Baseline `743dd6276` | 44,636 | 34,881 |
+| Typed API | 44,836 | 34,981 |
+
+| Package and revision | Wall (s) | User CPU (s) | Peak RSS (KiB) | Functions | Text bytes |
+| --- | --- | --- | --- | ---: | ---: |
+| Original root `85d1324dd` | 2.27, 2.22, 2.20 | 6.29, 6.53, 6.75 | 467,128; 443,480; 462,608 | 6,973 | 1,571,338 |
+| Baseline root | 2.19, 2.17, 2.29 | 6.84, 6.66, 6.73 | 426,808; 432,752; 436,740 | 7,695 | 1,801,736 |
+| Typed root | 2.44, 2.36, 2.36 | 7.19, 7.05, 7.05 | 431,464; 436,444; 426,016 | 7,869 | 1,878,681 |
+| Original caller `85d1324dd` | 1.46, 1.46, 1.56 | 4.26, 4.09, 4.48 | 264,144; 267,176; 279,732 | 5,220 | 1,142,526 |
+| Baseline caller | 1.68, 1.78, 1.72 | 5.20, 5.40, 5.24 | 316,864; 318,156; 313,768 | 5,220 | 1,364,902 |
+| Typed caller | 1.22, 1.23, 1.17 | 3.20, 3.20, 3.17 | 218,508; 220,424; 222,244 | 2,796 | 1,036,715 |
+
+`nmsummary.py` groups the direct generator root archives. The 100 added generated symbols are model allocators. The added query symbols belong to the shared builder and to shape or interface wrappers, not method sets for the 100 models. Setters now pass a value and field name instead of a closure for each call, reducing the caller symbol count.
+
+| Root symbol group | Baseline functions | Baseline bytes | Typed functions | Typed bytes |
+| --- | ---: | ---: | ---: | ---: |
+| API package functions and closures | 2,015 | 483,151 | 2,015 | 518,192 |
+| Compiler and other imported symbols | 66 | 6,160 | 66 | 6,160 |
+| Generated package functions and closures | 1,906 | 628,245 | 2,006 | 651,145 |
+| Other runtime helpers and wrappers | 1,062 | 84,761 | 1,086 | 92,417 |
+| Query builder methods | 11 | 178 | 61 | 11,526 |
+| Runtime field and edge descriptor helpers | 2,635 | 599,241 | 2,635 | 599,241 |
+| Total | 7,695 | 1,801,736 | 7,869 | 1,878,681 |
+
+Use Go 1.27.4 with `GOTOOLCHAIN=local GOMAXPROCS=8`. From `examples/`, run `bash ../entrt/spike/tools/mkbench.sh 100` at the typed revision. For `743dd6276`, copy the 100 generated schema sources into `bench_fn/schema` and run the generator and caller emitter directly because `mkbench.sh` at that revision still invokes the Python rewrite:
+
+```sh
+go run -mod=mod ../entrt/spike/tools/genfn -target ./bench_fn/ent \
+  -package entgo.io/ent/examples/bench_fn/ent ./bench_fn/schema
+python3 ../entrt/spike/tools/gencaller.py bench_fn 100
+gofmt -w bench_fn/caller
+```
+
+In each checkout, run `python3 ../entrt/spike/tools/loc.py bench_master/ent bench_fn/ent`, then `bash ../entrt/spike/tools/bench1.sh bench_fn` and `bash ../entrt/spike/tools/bench1.sh bench_fn caller`. Set `NM_OUTPUT` to retain each root archive's symbol listing. Pass the two listings to `python3 ../entrt/spike/tools/nmsummary.py` for the breakdown.
+
+### SQLite runtime measurements
+
+Each column lists three runs in order. The original function API and both fluent reference builds use the runtime from `85d1324dd`. Run `bash ../entrt/spike/tools/mkbench.sh 100` there and copy [`bench_fn_test.go.tmpl`](tools/smoke/bench_fn_test.go.tmpl) to `bench_fn/smoke/bench_test.go`. The typed build's `mkbench.sh` already copies it. With Go 1.27.4 and `GOMAXPROCS=8`, run `go test ./bench_master/smoke ./bench_spike/smoke ./bench_fn/smoke -run '^$' -bench . -benchmem -count 3 -p 1` at the original revision and only `./bench_fn/smoke` at the typed revision. The timed operations use in-memory SQLite and exclude data setup.
+
+| Workload and variant | ns/op | B/op | allocs/op |
+| --- | --- | --- | --- |
+| Query all, `master` | 18,737,254; 18,552,245; 19,553,450 | 3,950,502; 3,950,485; 3,950,473 | 114,356; 114,356; 114,356 |
+| Query all, shells | 20,337,662; 21,405,861; 20,286,868 | 3,957,844; 3,957,746; 3,957,759 | 114,361; 114,361; 114,361 |
+| Query all, original functions | 21,305,773; 19,836,023; 21,149,884 | 4,080,619; 4,080,627; 4,080,632 | 114,362; 114,362; 114,362 |
+| Query all, typed functions | 21,532,883; 22,930,867; 21,446,619 | 3,790,569; 3,790,645; 3,790,566 | 114,359; 114,359; 114,359 |
+| Eager query, `master` | 19,044,198; 19,065,580; 19,190,247 | 4,513,137; 4,513,128; 4,513,130 | 124,705; 124,705; 124,705 |
+| Eager query, shells | 21,083,283; 21,555,647; 21,594,475 | 4,605,615; 4,605,608; 4,605,615 | 124,721; 124,721; 124,721 |
+| Eager query, original functions | 24,113,512; 23,460,686; 23,208,355 | 4,646,711; 4,646,601; 4,646,603 | 124,720; 124,720; 124,720 |
+| Eager query, typed functions | 24,118,365; 23,386,949; 22,806,837 | 4,480,725; 4,480,734; 4,480,737 | 124,739; 124,739; 124,739 |
+| Create/update, `master` | 102,539; 93,998; 102,044 | 11,823; 11,811; 11,811 | 288; 288; 288 |
+| Create/update, shells | 97,411; 103,966; 114,755 | 12,485; 12,483; 12,483 | 291; 291; 291 |
+| Create/update, original functions | 104,485; 102,051; 100,587 | 12,395; 12,394; 12,395 | 290; 290; 290 |
+| Create/update, typed functions | 120,108; 112,264; 111,651 | 12,583; 12,570; 12,571 | 291; 291; 291 |
+
+Typed rows reduce the bytes allocated per 5,000-row query by about 290 KB and per eager-load query by about 166 KB. They do not improve timings consistently in these runs. The create/update workload took longer with the typed API. The tests do not measure remote database time, distinct causes of those timing changes, or rollout behaviour on application schemas.
+
 ## Reproduce
 
 Run from `examples/`. The benchmark project is written to `examples/bench_master` and `examples/bench_spike`, which Git ignores.
@@ -188,7 +272,7 @@ python3 ../entrt/spike/tools/loc.py bench_master/ent bench_spike/ent
 go test ./bench_master/smoke ./bench_spike/smoke -run '^$' -bench . -count 3
 ```
 
-With Go 1.27, `mkbench.sh` also writes `examples/bench_gm` and `examples/bench_fn`:
+`mkbench.sh` also writes `examples/bench_fn`. With Go 1.27 it writes `examples/bench_gm`:
 
 ```sh
 go test ./startgm/
@@ -197,7 +281,7 @@ python3 ../entrt/spike/tools/loc.py bench_master/ent bench_gm/ent
 go test ./bench_gm/smoke
 ```
 
-To reproduce the four-variant comparison, select Go 1.27.4 and run from `examples/`:
+To reproduce the original four-variant comparison, check out `85d1324dd`, select Go 1.27.4 and run from `examples/`:
 
 ```sh
 export GOTOOLCHAIN=local GOMAXPROCS=8
@@ -211,7 +295,7 @@ done
 python3 ../entrt/spike/tools/nmsummary.py ../.amp/in/orb-backup/{gm,fn}-root.nm
 ```
 
-To regenerate the checked-in function API example, run `python3 ../entrt/spike/tools/genfn.py startgm/ent startfn/ent` and `gofmt -w startfn/ent` from `examples/`.
+To regenerate the checked-in function API example, run `go generate ./startfn/schema` from `examples/`. Run `bash ../entrt/spike/tools/check-fn-types.sh` to verify that the compiler rejects each invalid call.
 
 `apidump` prints the exported API of the packages it is given, including promoted methods and fields. Run it from the repository root, once per variant, and compare the two outputs:
 

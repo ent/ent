@@ -31,6 +31,15 @@ for variant in bench_master bench_spike; do
 done
 go build ./bench_master/... ./bench_spike/...
 
+rm -rf bench_fn
+mkdir -p bench_fn/schema bench_fn/smoke
+cp bench_master/ent/schema/*.go bench_fn/schema/
+go run -mod=mod entgo.io/ent/entrt/spike/tools/genfn -target ./bench_fn/ent -package entgo.io/ent/examples/bench_fn/ent ./bench_fn/schema
+cp "$tools/smoke/bench_fn_test.go.tmpl" bench_fn/smoke/bench_test.go
+python3 "$tools/gencaller.py" bench_fn "$n"
+gofmt -w bench_fn/caller
+go build ./bench_fn/...
+
 # The handle API of entrt/spike/gm calls generic methods, which need Go 1.27.
 if [[ "$(go env GOVERSION)" < "go1.27" ]]; then
 	echo "skipping bench_gm: $(go env GOVERSION) has no generic methods"
@@ -44,10 +53,6 @@ python3 "$tools/gengm.py" bench_gm/ent entgo.io/ent/examples/bench_gm/ent "$n"
 gofmt -w bench_gm/ent
 mkdir -p bench_gm/smoke
 cp "$tools/smoke/smoke_gm_test.go.tmpl" bench_gm/smoke/smoke_test.go
-python3 "$tools/genfn.py" bench_gm/ent bench_fn/ent
-gofmt -w bench_fn/ent
-for variant in bench_gm bench_fn; do
-	python3 "$tools/gencaller.py" "$variant" "$n"
-	gofmt -w "$variant/caller"
-done
-go build ./bench_gm/... ./bench_fn/...
+python3 "$tools/gencaller.py" bench_gm "$n"
+gofmt -w bench_gm/caller
+go build ./bench_gm/...

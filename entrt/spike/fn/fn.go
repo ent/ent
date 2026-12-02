@@ -20,10 +20,11 @@ type selectorFunc = func(*sql.Selector)
 type Client interface{ RuntimeConfig() *entrt.Config }
 
 type (
-	Schema[N any] struct {
+	Schema[N any, ID comparable] struct {
 		node *entrt.Node
 		mut  *entrt.MutationSchema
-		_    [0]func(N)
+		new  func(*entrt.Config) N
+		_    [0]func(N, ID)
 	}
 	Field[N, V any] struct {
 		node *entrt.Node
@@ -36,6 +37,7 @@ type (
 		source, target *entrt.Node
 		unique         bool
 		h              entrt.EdgeHandle[MID]
+		new            func(*entrt.Config) M
 		_              [0]func(N, M)
 	}
 	Predicate[N any] struct {
@@ -47,27 +49,48 @@ type (
 		_     [0]func(N)
 	}
 	Option[N any] struct {
-		apply func(*query)
-		_     [0]func(N)
+		option
+		_ [0]func(N)
 	}
 	Change[N any] struct {
-		apply func(*Mutation) error
-		_     [0]func(N)
-	}
-	// Source carries a typed query result without exposing builder methods.
-	Source[N any] struct {
-		q *query
+		change
 		_ [0]func(N)
+	}
+	Increment[N any]    Change[N]
+	UpdateChange[N any] interface{ updateChange() Change[N] }
+	// Source carries a typed query result without exposing builder methods.
+	Source[N any, ID comparable] struct {
+		q   *query
+		new func(*entrt.Config) N
+		_   [0]func(ID)
 	}
 )
 
-func NewSchema[N any](node *entrt.Node, regs ...entrt.Registrar) Schema[N] {
-	bindQuery(node)
-	return Schema[N]{node: node, mut: entrt.NewMutationSchema(node.Type, regs...)}
+type option struct {
+	selector selectorFunc
+	edge     string
+	children []option
+	limit    int
+	kind     byte
 }
 
-func bindQuery(node *entrt.Node) {
-	node.Query = func(c *entrt.Config) entrt.Querier { return newQuery(c, node) }
+type change struct {
+	name  string
+	value any
+	apply func(*mutationState)
+	add   bool
+}
+
+func (c Change[N]) updateChange() Change[N]    { return c }
+func (c Increment[N]) updateChange() Change[N] { return Change[N](c) }
+
+func NewSchema[N any, ID comparable](node *entrt.Node, alloc func(*entrt.Config) N, regs ...entrt.Registrar) Schema[N, ID] {
+	node.Query = func(c *entrt.Config) entrt.Querier {
+		q := newQuery(c, node)
+		entrt.BindEager(q, alloc)
+		return q
+	}
+	return Schema[N, ID]{node: node, new: alloc, mut: entrt.NewMutationSchema(node.Type, regs...)}
 }
 
 func FieldOf[N, V any](node *entrt.Node, name string) Field[N, V] {
@@ -78,12 +101,12 @@ func NumOf[N any, V entrt.Number](node *entrt.Node, name string) Field[N, V] {
 	return Field[N, V]{node: node, name: name, h: entrt.MNum[V](name).FieldHandle}
 }
 
-func EdgeOf[N, M any, MID comparable](source, target *entrt.Node, name string, unique bool) Edge[N, M, MID] {
+func EdgeOf[N, M any, MID comparable](source, target *entrt.Node, alloc func(*entrt.Config) M, name string, unique bool) Edge[N, M, MID] {
 	h := entrt.MEdge[MID](name)
 	if unique {
 		h = entrt.MUniqueEdge[MID](name)
 	}
-	return Edge[N, M, MID]{name: name, source: source, target: target, unique: unique, h: h}
+	return Edge[N, M, MID]{name: name, source: source, target: target, new: alloc, unique: unique, h: h}
 }
 
 func RegisterField[N, V any](f Field[N, V]) entrt.Registrar { return f.h }
@@ -108,73 +131,102 @@ func Desc[N, V any](f Field[N, V]) Order[N] {
 }
 
 func Where[N any](p Predicate[N]) Option[N] {
-	return Option[N]{apply: func(q *query) { q.Where(p.apply) }}
+	return Option[N]{option: option{kind: 'p', selector: p.apply}}
 }
 
 func OrderBy[N any](o Order[N]) Option[N] {
-	return Option[N]{apply: func(q *query) { q.Order(o.apply) }}
+	return Option[N]{option: option{kind: 'o', selector: o.apply}}
 }
 
-func Limit[N any](_ Schema[N], n int) Option[N] {
-	return Option[N]{apply: func(q *query) { q.Limit(n) }}
+func Limit[N any, ID comparable](_ Schema[N, ID], n int) Option[N] {
+	return Option[N]{option: option{kind: 'l', limit: n}}
 }
 
 type query struct {
-	entrt.Query[any, int, selectorFunc, selectorFunc, *query]
+	entrt.Query[any, any, selectorFunc, selectorFunc, *query]
 }
 
 func newQuery(cfg *entrt.Config, node *entrt.Node) *query {
 	q := &query{}
-	entrt.InitQuery(&q.Query, q, cfg, node)
+	entrt.InitSharedQuery(&q.Query, q, cfg, node)
 	return q
 }
 
-func source[N any](q *query, opts []Option[N]) Source[N] {
+func source[N any, ID comparable](q *query, alloc func(*entrt.Config) N, opts []Option[N]) Source[N, ID] {
 	for _, opt := range opts {
-		opt.apply(q)
+		applyOption(q, opt.option)
 	}
-	return Source[N]{q: q}
+	return Source[N, ID]{q: q, new: alloc}
 }
 
-func From[N any](c Client, s Schema[N], opts ...Option[N]) Source[N] {
-	return source(newQuery(c.RuntimeConfig(), s.node), opts)
+func options[N any](opts []Option[N]) []option {
+	if len(opts) == 0 {
+		return nil
+	}
+	r := make([]option, len(opts))
+	for i, opt := range opts {
+		r[i] = opt.option
+	}
+	return r
 }
 
-func Neighbors[N, M any, MID comparable](c Client, n N, e Edge[N, M, MID], opts ...Option[M]) Source[M] {
+func applyOption(q *query, opt option) {
+	switch opt.kind {
+	case 'p':
+		q.Where(opt.selector)
+	case 'o':
+		q.Order(opt.selector)
+	case 'l':
+		q.Limit(opt.limit)
+	case 'e':
+		entrt.With(q, opt.edge, func(target *query) {
+			for _, child := range opt.children {
+				applyOption(target, child)
+			}
+		})
+	}
+}
+
+func From[N any, ID comparable](c Client, s Schema[N, ID], opts ...Option[N]) Source[N, ID] {
+	return source[N, ID](newQuery(c.RuntimeConfig(), s.node), s.new, opts)
+}
+
+func Neighbors[N, M any, MID comparable](c Client, n N, e Edge[N, M, MID], opts ...Option[M]) Source[M, MID] {
 	id := entrt.IDsOf[any](e.source, []N{n})[0]
-	return source(entrt.Neighbors[*query](c.RuntimeConfig(), e.source, e.name, id), opts)
+	return source[M, MID](entrt.Neighbors[*query](c.RuntimeConfig(), e.source, e.name, id), e.new, opts)
 }
 
-func Traverse[N, M any, MID comparable](from Source[N], e Edge[N, M, MID], opts ...Option[M]) Source[M] {
-	return source(entrt.Traverse[*query](from.q, e.name), opts)
+func Traverse[N, M any, ID, MID comparable](from Source[N, ID], e Edge[N, M, MID], opts ...Option[M]) Source[M, MID] {
+	return source[M, MID](entrt.Traverse[*query](from.q, e.name), e.new, opts)
 }
 
 func With[N, M any, MID comparable](e Edge[N, M, MID], opts ...Option[M]) Option[N] {
-	return Option[N]{apply: func(q *query) {
-		entrt.With(q, e.name, func(target *query) { source(target, opts) })
-	}}
+	return Option[N]{option: option{kind: 'e', edge: e.name, children: options(opts)}}
 }
 
-func All[N any](ctx context.Context, from Source[N]) ([]N, error) {
-	nodes, err := from.q.All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]N, len(nodes))
-	for i, n := range nodes {
-		result[i] = n.(N)
-	}
-	return result, nil
+func All[N any, ID comparable](ctx context.Context, from Source[N, ID]) ([]N, error) {
+	return entrt.AllNodes(ctx, from.q, from.new)
 }
 
-func Only[N any](ctx context.Context, from Source[N]) (N, error) {
-	n, err := from.q.Only(ctx)
-	return result[N](n, err)
+func Only[N any, ID comparable](ctx context.Context, from Source[N, ID]) (N, error) {
+	return entrt.OnlyNode(ctx, from.q, from.new)
 }
 
-func Count[N any](ctx context.Context, from Source[N]) (int, error) { return from.q.Count(ctx) }
+func GetID[N any, ID comparable](ctx context.Context, c Client, s Schema[N, ID], id ID) (N, error) {
+	return Only(ctx, From(c, s, Where(Predicate[N]{apply: sql.FieldEQ(s.node.ID.Name, id)})))
+}
 
-func Pluck[N, V any](ctx context.Context, from Source[N], f Field[N, V]) ([]V, error) {
+func IDs[N any, ID comparable](ctx context.Context, from Source[N, ID]) ([]ID, error) {
+	var ids []ID
+	err := entrt.ScanIDs(ctx, from.q, &ids)
+	return ids, err
+}
+
+func Count[N any, ID comparable](ctx context.Context, from Source[N, ID]) (int, error) {
+	return from.q.Count(ctx)
+}
+
+func Pluck[N, V any, ID comparable](ctx context.Context, from Source[N, ID], f Field[N, V]) ([]V, error) {
 	var (
 		vs []V
 		s  entrt.Select[struct{}]
@@ -184,58 +236,85 @@ func Pluck[N, V any](ctx context.Context, from Source[N], f Field[N, V]) ([]V, e
 	return vs, err
 }
 
-// Mutation is the one mutation type received by hooks for every schema.
-type Mutation struct {
+type mutationState struct {
 	entrt.Mutation[selectorFunc]
 	entrt.NodeMutation[any, any]
 	node *entrt.Node
 }
 
 type (
-	Mutator func(context.Context, *Mutation) (ent.Value, error)
-	Hook    func(Mutator) Mutator
+	// Mutation is the typed view passed to hooks registered on one schema.
+	Mutation[N any, ID comparable] struct {
+		raw *mutationState
+		_   [0]func(N, ID)
+	}
+	Mutator[N any, ID comparable] func(context.Context, Mutation[N, ID]) (ent.Value, error)
+	Hook[N any, ID comparable]    func(Mutator[N, ID]) Mutator[N, ID]
 )
 
-func Use[N any](c Client, s Schema[N], hook Hook) {
+func Use[N any, ID comparable](c Client, s Schema[N, ID], hook Hook[N, ID]) {
 	entrt.Use(c.RuntimeConfig(), s.node, func(next ent.Mutator) ent.Mutator {
-		mutate := hook(func(ctx context.Context, m *Mutation) (ent.Value, error) {
-			return next.Mutate(ctx, m)
+		mutate := hook(func(ctx context.Context, m Mutation[N, ID]) (ent.Value, error) {
+			return next.Mutate(ctx, m.raw)
 		})
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
-			return mutate(ctx, m.(*Mutation))
+			return mutate(ctx, Mutation[N, ID]{raw: m.(*mutationState)})
 		})
 	})
 }
 
-func Get[N, V any](m *Mutation, f Field[N, V]) (v V, ok bool) {
-	if m.node != f.node {
-		return v, false
+func UseAll(c Client, hooks ...ent.Hook) { entrt.Use(c.RuntimeConfig(), nil, hooks...) }
+
+func InterceptAll(c Client, interceptors ...ent.Interceptor) {
+	entrt.Intercept(c.RuntimeConfig(), nil, interceptors...)
+}
+
+// Intercept registers typed callbacks for node queries. Scalar queries bypass them.
+func Intercept[N any, ID comparable](c Client, s Schema[N, ID], before func(context.Context, Source[N, ID]) error, after func(context.Context, []N) error) {
+	var prepare func(context.Context, entrt.Querier) error
+	if before != nil {
+		prepare = func(ctx context.Context, q entrt.Querier) error {
+			return before(ctx, Source[N, ID]{q: q.(*query), new: s.new})
+		}
 	}
-	return f.h.Get(m)
+	entrt.ObserveNodes(c.RuntimeConfig(), s.node, prepare, after)
+}
+
+// Apply adds options to a query, for example before an interceptor runs it.
+func Apply[N any, ID comparable](s Source[N, ID], opts ...Option[N]) {
+	for _, opt := range opts {
+		applyOption(s.q, opt.option)
+	}
+}
+
+func Op[N any, ID comparable](m Mutation[N, ID]) ent.Op { return m.raw.Op() }
+
+func MutationID[N any, ID comparable](m Mutation[N, ID]) (id ID, ok bool) {
+	v, ok := m.raw.ID()
+	if ok {
+		id = v.(ID)
+	}
+	return id, ok
+}
+
+func Get[N, V any, ID comparable](m Mutation[N, ID], f Field[N, V]) (V, bool) {
+	return f.h.Get(m.raw)
+}
+
+func SetField[N, V any, ID comparable](m Mutation[N, ID], f Field[N, V], value V) error {
+	return applyChange(m.raw, change{name: f.name, value: value})
 }
 
 func Set[N, V any](f Field[N, V], v V) Change[N] {
-	return Change[N]{apply: func(m *Mutation) error {
-		if f.name == f.node.ID.Name && m.Op() != ent.OpCreate {
-			return fmt.Errorf("cannot change ID field %s after creation", f.name)
-		}
-		f.h.Reset(m)
-		f.h.Set(m, v)
-		return nil
-	}}
+	return Change[N]{change: change{name: f.name, value: v}}
 }
 
-func Add[N any, V entrt.Number](f Field[N, V], v V) Change[N] {
-	return Change[N]{apply: func(m *Mutation) error {
-		if m.Op() == ent.OpCreate {
-			return fmt.Errorf("cannot add to field %s during creation", f.name)
-		}
-		return m.AddField(f.name, v)
-	}}
+func Add[N any, V entrt.Number](f Field[N, V], v V) Increment[N] {
+	return Increment[N]{change: change{name: f.name, value: v, add: true}}
 }
 
 func Link[N, M any, MID comparable](e Edge[N, M, MID], nodes ...M) Change[N] {
-	return Change[N]{apply: func(m *Mutation) error {
+	return Change[N]{change: change{apply: func(m *mutationState) {
 		ids := entrt.IDsOf[MID](e.target, nodes)
 		if !e.unique {
 			e.h.Add(m, ids...)
@@ -244,72 +323,71 @@ func Link[N, M any, MID comparable](e Edge[N, M, MID], nodes ...M) Change[N] {
 				e.h.Set(m, id)
 			}
 		}
-		return nil
-	}}
+	}}}
 }
 
-func mutation[N any](c Client, s Schema[N], op ent.Op, changes []Change[N]) (*Mutation, error) {
-	m := &Mutation{Mutation: entrt.NewMutation[selectorFunc](op, s.mut), node: s.node}
+func mutation[N any, ID comparable](c Client, s Schema[N, ID], op ent.Op) *mutationState {
+	m := &mutationState{Mutation: entrt.NewMutation[selectorFunc](op, s.mut), node: s.node}
 	entrt.InitMutation(&m.NodeMutation, m, c.RuntimeConfig(), s.node)
+	return m
+}
+
+func applyChange(m *mutationState, c change) error {
+	switch {
+	case c.apply != nil:
+		c.apply(m)
+		return nil
+	case c.name == m.node.ID.Name && m.Op() != ent.OpCreate:
+		return fmt.Errorf("cannot change ID field %s after creation", c.name)
+	case c.add:
+		return m.AddField(c.name, c.value)
+	default:
+		if err := m.ResetField(c.name); err != nil {
+			return err
+		}
+		return m.SetField(c.name, c.value)
+	}
+}
+
+func Create[N any, ID comparable](ctx context.Context, c Client, s Schema[N, ID], changes ...Change[N]) (n N, err error) {
+	m := mutation(c, s, ent.OpCreate)
 	for _, change := range changes {
-		if err := change.apply(m); err != nil {
-			return nil, err
+		if err := applyChange(m, change.change); err != nil {
+			return n, err
 		}
 	}
-	return m, nil
+	return entrt.CreateTyped(ctx, m, s.new)
 }
 
-func Create[N any](ctx context.Context, c Client, s Schema[N], changes ...Change[N]) (N, error) {
-	m, err := mutation(c, s, ent.OpCreate, changes)
-	if err != nil {
-		return result[N](nil, err)
+func Update[N any, ID comparable](ctx context.Context, c Client, s Schema[N, ID], p Predicate[N], changes ...UpdateChange[N]) (int, error) {
+	m := mutation(c, s, ent.OpUpdate)
+	for _, change := range changes {
+		if err := applyChange(m, change.updateChange().change); err != nil {
+			return 0, err
+		}
 	}
-	var b entrt.Create[any, *Mutation, struct{}]
-	entrt.InitCreate(&b, m, entrt.Hooks(c.RuntimeConfig(), s.node))
-	n, err := b.Save(ctx)
-	return result[N](n, err)
-}
-
-func Update[N any](ctx context.Context, c Client, s Schema[N], p Predicate[N], changes ...Change[N]) (int, error) {
-	m, err := mutation(c, s, ent.OpUpdate, changes)
-	if err != nil {
-		return 0, err
-	}
-	var b entrt.Update[*Mutation, selectorFunc, struct{}]
+	var b entrt.Update[*mutationState, selectorFunc, struct{}]
 	entrt.InitUpdate(&b, struct{}{}, m, entrt.Hooks(c.RuntimeConfig(), s.node))
 	b.Where(p.apply)
 	return b.Save(ctx)
 }
 
-func UpdateOne[N any](ctx context.Context, c Client, s Schema[N], n N, changes ...Change[N]) (N, error) {
-	m, err := mutation(c, s, ent.OpUpdateOne, changes)
-	if err != nil {
-		return result[N](nil, err)
+func UpdateOne[N any, ID comparable](ctx context.Context, c Client, s Schema[N, ID], n N, changes ...UpdateChange[N]) (N, error) {
+	m := mutation(c, s, ent.OpUpdateOne)
+	for _, change := range changes {
+		if err := applyChange(m, change.updateChange().change); err != nil {
+			var zero N
+			return zero, err
+		}
 	}
 	entrt.SetMutationNode(&m.NodeMutation, any(n), entrt.IDsOf[any](s.node, []N{n})[0])
-	var b entrt.UpdateOne[any, *Mutation, selectorFunc, struct{}]
-	entrt.InitUpdateOne(&b, struct{}{}, m, entrt.Hooks(c.RuntimeConfig(), s.node))
-	v, err := b.Save(ctx)
-	return result[N](v, err)
+	return entrt.UpdateOneTyped(ctx, m, s.new)
 }
 
-func Delete[N any](ctx context.Context, c Client, s Schema[N], p Predicate[N]) (int, error) {
-	m, err := mutation(c, s, ent.OpDelete, nil)
-	if err != nil {
-		return 0, err
-	}
-	var b entrt.Delete[*Mutation, selectorFunc, struct{}]
+func Delete[N any, ID comparable](ctx context.Context, c Client, s Schema[N, ID], p Predicate[N]) (int, error) {
+	m := mutation(c, s, ent.OpDelete)
+	var b entrt.Delete[*mutationState, selectorFunc, struct{}]
 	entrt.InitDelete(&b, struct{}{}, m, entrt.Hooks(c.RuntimeConfig(), s.node))
 	b.Where(p.apply)
 	return b.Exec(ctx)
-}
-
-func result[N any](n any, err error) (v N, _ error) {
-	if err != nil {
-		return v, err
-	}
-	if typed, ok := n.(N); ok {
-		return typed, nil
-	}
-	return v, fmt.Errorf("unexpected result type %T; want %T", n, v)
 }
