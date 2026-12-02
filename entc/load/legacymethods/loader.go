@@ -14,9 +14,11 @@ import (
 )
 
 func init() {
-	// This package and its Ent dependencies sort before schema/field and
-	// share its reflect dependency. Go initializes them before schema/field,
-	// even when the user's schema package sorts before this package.
+	// Go initializes ready packages in import-path order. All dependencies
+	// of this package (reflect, os and internal/schematype) are also
+	// dependencies of schema/field, which reaches os through fmt. This package
+	// sorts before schema/field, so it initializes before any schema that
+	// depends on schema/field, even if that schema sorts first.
 	schematype.Generator.Methods = methods
 	schematype.Generator.Implements = implements
 	if os.Getenv(schematype.LoaderEnv) == "1" {

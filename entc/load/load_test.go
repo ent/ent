@@ -5,6 +5,9 @@
 package load
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -27,8 +30,24 @@ func TestLoad(t *testing.T) {
 }
 
 func TestLoadLegacyMethods(t *testing.T) {
-	spec, err := (&Config{Path: "./testdata/methods"}).Load()
+	// The schema must sort before the registrar to exercise the initialization
+	// dependency, not just the relative order of the two package paths.
+	const module = "aaa.test/ent-loader-probe"
+	root, err := filepath.Abs("../..")
 	require.NoError(t, err)
+	probe, err := os.ReadFile("testdata/methods/probe.go")
+	require.NoError(t, err)
+	sums, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	require.NoError(t, err)
+	t.Setenv("GOWORK", "off")
+	t.Chdir(t.TempDir())
+	mod := fmt.Sprintf("module %s\n\ngo 1.26.0\n\nrequire entgo.io/ent v0.0.0\nreplace entgo.io/ent => %q\n", module, filepath.ToSlash(root))
+	require.NoError(t, os.WriteFile("go.mod", []byte(mod), 0600))
+	require.NoError(t, os.WriteFile("go.sum", sums, 0600))
+	require.NoError(t, os.WriteFile("probe.go", probe, 0600))
+	spec, err := (&Config{Path: ".", BuildFlags: []string{"-mod=mod"}}).Load()
+	require.NoError(t, err)
+	require.Equal(t, module, spec.PkgPath)
 	require.Len(t, spec.Schemas, 1)
 	require.Len(t, spec.Schemas[0].Fields, 1)
 	info := spec.Schemas[0].Fields[0].Info

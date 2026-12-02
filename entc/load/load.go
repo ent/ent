@@ -86,15 +86,14 @@ func (c *Config) Load() (*SchemaSpec, error) {
 	if err != nil {
 		return nil, fmt.Errorf("entc/load: format template: %w", err)
 	}
-	dir, err := os.MkdirTemp(".", ".entc-")
-	if err != nil {
+	if err := os.MkdirAll(".entc", os.ModePerm); err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
-	target := filepath.Join(dir, filename(spec.PkgPath)+".go")
+	target := fmt.Sprintf(".entc/%s.go", filename(spec.PkgPath))
 	if err := os.WriteFile(target, buf, 0644); err != nil {
 		return nil, fmt.Errorf("entc/load: write file %s: %w", target, err)
 	}
+	defer os.RemoveAll(".entc")
 	out, err := gorun(target, c.BuildFlags)
 	if err != nil {
 		return nil, err
