@@ -66,9 +66,11 @@ func generate(schema, target, pkg string) error {
 
 func validate(g *gen.Graph) error {
 	for _, n := range g.Nodes {
-		if !n.HasOneFieldID() || n.ID.Type.String() != "int" || n.ID.UserDefined || n.IsView() ||
-			n.NumHooks()+n.NumInterceptors()+n.NumPolicy() != 0 {
-			return fmt.Errorf("%s: the function API prototype requires a non-view schema with an implicit int ID and no schema middleware", n.Name)
+		if !n.HasOneFieldID() || !(n.ID.Type.String() == "int" && !n.ID.UserDefined || uuidID(n)) {
+			return fmt.Errorf("%s: the function API prototype requires an implicit int ID or a github.com/google/uuid.UUID ID", n.Name)
+		}
+		if n.IsView() || n.NumHooks()+n.NumInterceptors()+n.NumPolicy() != 0 {
+			return fmt.Errorf("%s: views and schema middleware are not supported", n.Name)
 		}
 		for _, f := range n.Fields {
 			switch f.Type.Type {
@@ -90,7 +92,13 @@ func validate(g *gen.Graph) error {
 	return nil
 }
 
+func uuidID(n *gen.Type) bool {
+	return n.HasOneFieldID() && n.ID.Type.Type == field.TypeUUID &&
+		n.ID.Type.String() == "uuid.UUID" && n.ID.Type.PkgPath == "github.com/google/uuid"
+}
+
 var genTemplateFuncs = map[string]any{
+	"fnUUIDID": uuidID,
 	"fnFK": func(n *gen.Type, e *gen.Edge) (string, error) {
 		fk, err := e.ForeignKey()
 		if err != nil {

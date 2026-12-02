@@ -15,6 +15,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"github.com/google/uuid"
 )
 
 type (
@@ -351,6 +352,8 @@ func scannedValue(v any) any {
 		return int(v.Int64)
 	case *sql.NullString:
 		return v.String
+	case *uuid.NullUUID:
+		return v.UUID
 	default:
 		return v
 	}

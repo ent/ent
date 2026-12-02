@@ -187,7 +187,7 @@ func Pluck[N, V any](ctx context.Context, from Source[N], f Field[N, V]) ([]V, e
 // Mutation is the one mutation type received by hooks for every schema.
 type Mutation struct {
 	entrt.Mutation[selectorFunc]
-	entrt.NodeMutation[any, int]
+	entrt.NodeMutation[any, any]
 	node *entrt.Node
 }
 
@@ -216,6 +216,9 @@ func Get[N, V any](m *Mutation, f Field[N, V]) (v V, ok bool) {
 
 func Set[N, V any](f Field[N, V], v V) Change[N] {
 	return Change[N]{apply: func(m *Mutation) error {
+		if f.name == f.node.ID.Name && m.Op() != ent.OpCreate {
+			return fmt.Errorf("cannot change ID field %s after creation", f.name)
+		}
 		f.h.Reset(m)
 		f.h.Set(m, v)
 		return nil
@@ -283,7 +286,7 @@ func UpdateOne[N any](ctx context.Context, c Client, s Schema[N], n N, changes .
 	if err != nil {
 		return result[N](nil, err)
 	}
-	entrt.SetMutationNode(&m.NodeMutation, any(n), entrt.IDsOf[int](s.node, []N{n})[0])
+	entrt.SetMutationNode(&m.NodeMutation, any(n), entrt.IDsOf[any](s.node, []N{n})[0])
 	var b entrt.UpdateOne[any, *Mutation, selectorFunc, struct{}]
 	entrt.InitUpdateOne(&b, struct{}{}, m, entrt.Hooks(c.RuntimeConfig(), s.node))
 	v, err := b.Save(ctx)

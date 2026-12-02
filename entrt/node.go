@@ -20,6 +20,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
+	"github.com/google/uuid"
 )
 
 // Config is the configuration shared by the client and its builders. Its state is
@@ -280,6 +281,8 @@ func scanType[V any]() func() any {
 		return func() any { return new(sql.NullBool) }
 	case *float64:
 		return func() any { return new(sql.NullFloat64) }
+	case *uuid.UUID:
+		return func() any { return new(uuid.NullUUID) }
 	default:
 		panic(fmt.Sprintf("entrt: unsupported field type %T", (*V)(nil)))
 	}
@@ -315,6 +318,11 @@ func assignScanned(scanned, dst any, name string) (bool, error) {
 	case *sql.NullFloat64:
 		if d, ok := dst.(*float64); ok {
 			*d = s.Float64
+			return s.Valid, nil
+		}
+	case *uuid.NullUUID:
+		if d, ok := dst.(*uuid.UUID); ok {
+			*d = s.UUID
 			return s.Valid, nil
 		}
 	}

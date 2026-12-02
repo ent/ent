@@ -61,6 +61,7 @@ import (
 	"entgo.io/ent/entrt"
 	"entgo.io/ent/entrt/spike/fn"
 	"entgo.io/ent/schema/field"
+	"github.com/google/uuid"
 	{{- range .SiblingImports }}
 		{{ .Alias }} {{ printf "%q" .Path }}
 	{{- end }}
@@ -92,7 +93,8 @@ type {{ $.Name }}Edges struct {
 
 var {{ $node }} = &entrt.Node{
 	Type: {{ printf "%q" .Name }}, Label: {{ $pkg }}.Label, Table: {{ $pkg }}.Table,
-	ID: entrt.F({{ $pkg }}.{{ .ID.Constant }}, field.{{ .ID.Type.ConstName }}, func(n *{{ .Name }}) *{{ .ID.Type }} { return &n.ID }),
+	ID: entrt.F({{ $pkg }}.{{ .ID.Constant }}, field.{{ .ID.Type.ConstName }}, func(n *{{ .Name }}) *{{ .ID.Type }} { return &n.ID }
+		{{- if and (fnUUIDID .) .ID.DefaultFunc }}, func(f *entrt.Field) { f.Default = func() any { return {{ $pkg }}.{{ .ID.DefaultName }}() } }{{ end }}),
 	{{- with .Fields }}
 		Fields: []*entrt.Field{
 		{{- range . }}
@@ -155,6 +157,9 @@ func init() {
 	{{- end }}
 	)
 	{{ $handles }}.Schema = fn.NewSchema[*{{ .Name }}]({{ $node }},
+	{{- if fnUUIDID . }}
+		fn.RegisterField({{ $handles }}.ID),
+	{{- end }}
 	{{- range .Fields }}
 		fn.RegisterField({{ $handles }}.{{ .StructField }}),
 	{{- end }}

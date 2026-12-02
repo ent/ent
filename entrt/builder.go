@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/schema/field"
 )
 
 // mutate runs exec with the hooks of the builder. The terminal mutator
@@ -57,6 +58,11 @@ func must[V any](v V, err error) V {
 
 // check runs the required-field checks and the validators on the mutation.
 func check(node *Node, m ent.Mutation, create bool) error {
+	if create && node.ID.Type == field.TypeUUID {
+		if _, ok := m.Field(node.ID.Name); !ok {
+			return &ValidationError{Name: node.ID.Name, err: fmt.Errorf(`ent: missing required ID for %s`, node.Type)}
+		}
+	}
 	for _, f := range node.Fields {
 		v, ok := m.Field(f.Name)
 		if !ok {
@@ -75,6 +81,11 @@ func check(node *Node, m ent.Mutation, create bool) error {
 }
 
 func defaults(node *Node, m ent.Mutation) {
+	if node.ID.Default != nil {
+		if _, ok := m.Field(node.ID.Name); !ok {
+			_ = m.SetField(node.ID.Name, node.ID.Default())
+		}
+	}
 	for _, f := range node.Fields {
 		if _, ok := m.Field(f.Name); !ok && f.Default != nil {
 			_ = m.SetField(f.Name, f.Default())
@@ -90,6 +101,9 @@ func createSpec(m NodeMut) (any, *sqlgraph.CreateSpec) {
 		n    = node.New(ns.cfg)
 		spec = sqlgraph.NewCreateSpec(node.Table, node.idSpec())
 	)
+	if node.ID.Type == field.TypeUUID {
+		spec.ID.Value, _ = m.Field(node.ID.Name)
+	}
 	for _, f := range node.Fields {
 		if v, ok := m.Field(f.Name); ok {
 			spec.SetField(f.Name, f.Type, v)
@@ -107,7 +121,9 @@ func createSpec(m NodeMut) (any, *sqlgraph.CreateSpec) {
 // created records the database ID on the node and its mutation.
 func created(m NodeMut, n any, spec *sqlgraph.CreateSpec) error {
 	ns := m.nodeState()
-	if spec.ID.Value != nil {
+	if ns.node.ID.Type == field.TypeUUID {
+		ns.node.ID.set(n, spec.ID.Value)
+	} else if spec.ID.Value != nil {
 		if err := ns.node.ID.assign(n, &sql.NullInt64{Int64: spec.ID.Value.(int64), Valid: true}); err != nil {
 			return err
 		}

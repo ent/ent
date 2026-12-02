@@ -95,7 +95,7 @@ The field value and node types are checked at the call site. Query options carry
 | [`examples/startfn/start_test.go`](../../examples/startfn/start_test.go) | The SQLite flow, including hooks, nested eager loading and traversal. |
 | [`tools/genfn.py`](tools/genfn.py) and [`tools/gencaller.py`](tools/gencaller.py) | The declaration generator and matched caller workloads. |
 
-The measured Python pipeline converts the fluent spike's declarations. The function API is SQL-only and uses integer entity IDs. It does not provide the full fluent API or expose typed interceptor results. The measurements below do not include runtime throughput, query latency, linked binary size, or a clean build of all packages.
+The measured Python pipeline converts the fluent spike's declarations and uses integer entity IDs. The function API is SQL-only. It does not provide the full fluent API or expose typed interceptor results. The measurements below do not include runtime throughput, query latency, linked binary size, or a clean build of all packages.
 
 ### Direct generation prototype
 
@@ -111,7 +111,7 @@ go run entgo.io/ent/entrt/spike/tools/genfn \
 go build ./bench_fn/direct/ent/...
 ```
 
-The prototype targets the integer-ID function API used in the benchmarks below. It covers the getting-started and synthetic schemas, not the full entc feature set. The generated client does not include transactions, and the generator rejects unsupported configurations such as custom IDs, explicit edge fields and schema middleware.
+The direct generator supports implicit integer IDs and `github.com/google/uuid.UUID` IDs. On create, a UUID ID comes from `fn.Set(Projects.ID, id)` or from the schema's default function. An explicit ID takes precedence over the default. Use `fn.EQ(Projects.ID, id)` for a typed lookup. Integer and UUID nodes can link to each other through edges. The generator does not support composite IDs, non-ID UUID fields, explicit edge fields, or schema middleware. The generated client does not include transactions. The tests use synthetic schemas, and the generation measurements below use integer IDs.
 
 On the 100-schema workload, generation took 1.74, 1.46 and 1.39 s with `genfn`, compared with 5.13, 5.28 and 5.40 s for `ent generate`, `gen2.py`, `gengm.py` and `genfn.py` with their formatting and copy steps. Both pipelines started with fresh copies of the same schemas, used prebuilt generator binaries on Go 1.27.4 with `GOMAXPROCS=8`, and ran after one warm-up. The timings include schema loading, emission and formatting, not compilation of the emitted Go. The direct output had 44,636 lines compared with 42,940 from the rewrite pipeline; the outputs differ in layout and client surface.
 
