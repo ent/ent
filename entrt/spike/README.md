@@ -79,19 +79,19 @@ The handle variant has 91% fewer generated lines than `master`, but only 35% few
 [`entrt/spike/fn`](fn/fn.go) uses generic functions and one fixed instantiation of each `entrt` builder it uses. The generated package has no per-schema client, query builder or mutation type. It retains methodless typed schema, field and edge handles. A query source carries its result type and a pointer to the shared query state. It supports traversal without exposing fluent builder methods.
 
 ```go
-u, err := fn.Create(ctx, c, Users.Schema, fn.Set(Users.Age, 30), fn.Set(Users.Name, "a8m"))
-groups, err := fn.All(ctx, fn.From(c, Groups.Schema,
-    fn.Where(fn.EQ(Groups.Name, "GitHub")),
-    fn.With(Groups.Users, fn.With(Users.Cars)),
+u, err := fn.Create(ctx, c, users.Schema, fn.Set(users.Age, 30), fn.Set(users.Name, "a8m"))
+teams, err := fn.All(ctx, fn.From(c, groups.Schema,
+    fn.Where(fn.EQ(groups.Name, "GitHub")),
+    fn.With(groups.Users, fn.With(users.Cars)),
 ))
 ```
 
 The field value, node and identifier types are checked at the call site. The schema handle carries the ID type, so the caller does not pass an ID field separately to `GetID` or `IDs`. Query options carry the source node type, and nested eager-load options carry the edge's target node type.
 
 ```go
-p, err := fn.GetID(ctx, c, Projects.Schema, projectID) // projectID is uuid.UUID
-ids, err := fn.IDs(ctx, fn.Neighbors(c, p, Projects.Members)) // []int
-u, err := fn.UpdateOne(ctx, c, Users.Schema, user, fn.Add(Users.Age, 1))
+p, err := fn.GetID(ctx, c, projects.Schema, projectID) // projectID is uuid.UUID
+ids, err := fn.IDs(ctx, fn.Neighbors(c, p, projects.Members)) // []int
+u, err := fn.UpdateOne(ctx, c, users.Schema, user, fn.Add(users.Age, 1))
 ```
 
 `All`, `Only`, `Create` and `UpdateOne` return typed nodes from the runtime. Eager loads retain typed slices and pass a view of the slice to the relation loader. The loader still uses erased descriptors to scan fields and match heterogeneous rows. It does not copy a result slice to or from `[]any`.
@@ -99,10 +99,10 @@ u, err := fn.UpdateOne(ctx, c, Users.Schema, user, fn.Add(Users.Age, 1))
 `fn.Use` registers a hook with a typed `fn.Mutation[N, ID]`. `fn.Get`, `fn.SetField` and `fn.MutationID` read or change that mutation without exposing fields of other schemas. `fn.Intercept` accepts a typed query callback and a typed `[]N` result callback. It runs for direct queries and eager loads, but not for `Count`, `IDs` or `Pluck`. `fn.UseAll` and `fn.InterceptAll` retain the `ent.Mutation` and `ent.Query` interfaces. Node-returning operations use the typed result produced by the terminal operation rather than a replacement returned by a middleware callback.
 
 ```go
-fn.Intercept(c, Users.Schema, func(_ context.Context, q fn.Source[*User, int]) error {
-    fn.Apply(q, fn.Where(fn.EQ(Users.Age, 30)))
+fn.Intercept(c, users.Schema, func(_ context.Context, q fn.Source[*ent.User, int]) error {
+    fn.Apply(q, fn.Where(fn.EQ(users.Age, 30)))
     return nil
-}, func(_ context.Context, users []*User) error {
+}, func(_ context.Context, rows []*ent.User) error {
     return nil // Observe the typed result here.
 })
 ```
@@ -132,7 +132,15 @@ go run entgo.io/ent/entrt/spike/tools/genfn \
 go build ./bench_fn/direct/ent/...
 ```
 
-The direct generator supports implicit integer IDs and `github.com/google/uuid.UUID` IDs. On create, a UUID ID comes from `fn.Set(Projects.ID, id)` or from the schema's default function. An explicit ID takes precedence over the default. Use `fn.EQ(Projects.ID, id)` for a typed lookup. Integer and UUID nodes can link to each other through edges. The generator does not support composite IDs, non-ID UUID fields, explicit edge fields, or schema middleware. The generated client does not include transactions. The tests use synthetic schemas, and the generation measurements below use integer IDs.
+The direct generator supports implicit integer IDs and `github.com/google/uuid.UUID` IDs. On create, a UUID ID comes from `fn.Set(projects.ID, id)` or from the schema's default function. An explicit ID takes precedence over the default. Use `fn.GetID(ctx, c, projects.Schema, id)` for a typed lookup. Integer and UUID nodes can link to each other through edges. The generator does not support composite IDs, non-ID UUID fields, explicit edge fields, or schema middleware. The generated client does not include transactions. The tests use synthetic schemas, and the generation measurements below use integer IDs.
+
+### Sibling handle packages
+
+The generated `ent/users` package publishes `users.Schema`, `users.ID`, and one variable per field and edge. The generated `ent/user` metadata and predicate package remains separate. The handle package imports the root `ent` package and initializes its variables from one typed binding function. The binding returns values rather than exposing mutable runtime descriptors or moving registration into the sibling package. The root keeps every node and edge descriptor, query factory and mutation registration. As a result, `fn.With(users.Cars)` and `fn.Traverse(source, users.Cars)` work without importing `ent/cars`, as verified by [the isolated SQLite test](../../examples/startfn/nohandles/query_test.go).
+
+Package names use entc's plural rule in lowercase. For an unchanged plural, entc already appends `Slice`, so `Sheep` uses `sheepslice`. If the result conflicts with an existing package, the generator appends `fn` and a number if needed. The schema variable is `Schema` unless a field or edge already has that name. In that case it is `SchemaHandle`, or `SchemaHandle2` and so on until the name is free.
+
+### Original generator comparison
 
 On the 100-schema workload, generation took 1.74, 1.46 and 1.39 s with `genfn`, compared with 5.13, 5.28 and 5.40 s for `ent generate`, `gen2.py`, `gengm.py` and `genfn.py` with their formatting and copy steps. Both pipelines started with fresh copies of the same schemas, used prebuilt generator binaries on Go 1.27.4 with `GOMAXPROCS=8`, and ran after one warm-up. The timings include schema loading, emission and formatting, not compilation of the emitted Go. The direct output had 44,636 lines compared with 42,940 from the rewrite pipeline; the outputs differ in layout and client surface.
 
@@ -226,7 +234,7 @@ The synthetic project has 100 integer-ID schemas with eight fields and four edge
 | Runtime field and edge descriptor helpers | 2,635 | 599,241 | 2,635 | 599,241 |
 | Total | 7,695 | 1,801,736 | 7,869 | 1,878,681 |
 
-Use Go 1.27.4 with `GOTOOLCHAIN=local GOMAXPROCS=8`. From `examples/`, run `bash ../entrt/spike/tools/mkbench.sh 100` at the typed revision. For `743dd6276`, copy the 100 generated schema sources into `bench_fn/schema` and run the generator and caller emitter directly because `mkbench.sh` at that revision still invokes the Python rewrite:
+Use Go 1.27.4 with `GOTOOLCHAIN=local GOMAXPROCS=8`. From `examples/`, run `bash ../entrt/spike/tools/mkbench.sh 100` at the typed revision before sibling handle packages (`7f9ce39da`). For `743dd6276`, copy the 100 generated schema sources into `bench_fn/schema` and run the generator and caller emitter directly because `mkbench.sh` at that revision still invokes the Python rewrite:
 
 ```sh
 go run -mod=mod ../entrt/spike/tools/genfn -target ./bench_fn/ent \
@@ -239,7 +247,7 @@ In each checkout, run `python3 ../entrt/spike/tools/loc.py bench_master/ent benc
 
 ### SQLite runtime measurements
 
-Each column lists three runs in order. The original function API and both fluent reference builds use the runtime from `85d1324dd`. Run `bash ../entrt/spike/tools/mkbench.sh 100` there and copy [`bench_fn_test.go.tmpl`](tools/smoke/bench_fn_test.go.tmpl) to `bench_fn/smoke/bench_test.go`. The typed build's `mkbench.sh` already copies it. With Go 1.27.4 and `GOMAXPROCS=8`, run `go test ./bench_master/smoke ./bench_spike/smoke ./bench_fn/smoke -run '^$' -bench . -benchmem -count 3 -p 1` at the original revision and only `./bench_fn/smoke` at the typed revision. The timed operations use in-memory SQLite and exclude data setup.
+Each column lists three runs in order. The original function API and both fluent reference builds use the runtime from `85d1324dd`. Run `bash ../entrt/spike/tools/mkbench.sh 100` there and copy `bench_fn_test.go.tmpl` from `7f9ce39da` to `bench_fn/smoke/bench_test.go`. The typed build's `mkbench.sh` already copies it. With Go 1.27.4 and `GOMAXPROCS=8`, run `go test ./bench_master/smoke ./bench_spike/smoke ./bench_fn/smoke -run '^$' -bench . -benchmem -count 3 -p 1` at the original revision and only `./bench_fn/smoke` at the typed revision. The timed operations use in-memory SQLite and exclude data setup.
 
 | Workload and variant | ns/op | B/op | allocs/op |
 | --- | --- | --- | --- |
@@ -257,6 +265,49 @@ Each column lists three runs in order. The original function API and both fluent
 | Create/update, typed functions | 120,108; 112,264; 111,651 | 12,583; 12,570; 12,571 | 291; 291; 291 |
 
 Typed rows reduce the bytes allocated per 5,000-row query by about 290 KB and per eager-load query by about 166 KB. They do not improve timings consistently in these runs. The create/update workload took longer with the typed API. The tests do not measure remote database time, distinct causes of those timing changes, or rollout behaviour on application schemas.
+
+### Cost of 100 sibling handle packages
+
+The baseline is the typed function API at `7f9ce39da`, with handles in the root package. Both measurements use Go 1.27.4, `GOTOOLCHAIN=local`, `GOMAXPROCS=8`, the same 100 integer-ID schemas and all 100 caller functions. Run `bash ../entrt/spike/tools/mkbench.sh 100` from `examples/` at each revision. Run `bash ../entrt/spike/tools/bench1.sh bench_fn` and the same command with `caller` to count archive text symbols and bytes. Run [`benchdeps.sh`](tools/benchdeps.sh) from the current revision with `bash ../entrt/spike/tools/benchdeps.sh bench_fn` against both generated layouts.
+
+`benchdeps.sh` times `go build ./bench_fn/caller` after changing an unused exported constant in `ent`. The constant forces a root cache miss and a new export hash. An untimed `go build -x ./bench_fn/caller` confirmed that the compiler rebuilt two packages before the move (root and caller) and 102 after (root, handle packages and caller). Other dependencies stayed cached.
+
+| Handle location | Root functions | Root text bytes | Caller functions | Caller text bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Root structs | 7,869 | 1,878,681 | 2,796 | 1,036,715 |
+| Sibling packages | 8,673 | 2,187,693 | 2,796 | 1,036,715 |
+
+| Handle location | Wall (s) | User CPU (s) | Peak RSS (KiB) |
+| --- | --- | --- | --- |
+| Root structs | 3.23; 3.15; 3.18 | 9.42; 9.56; 9.53 | 444,376; 429,072; 420,492 |
+| Sibling packages | 4.77; 5.32; 6.10 | 18.16; 17.95; 18.85 | 475,532; 480,408; 478,852 |
+
+Median wall time increased from 3.18 s to 5.32 s, an increase of 2.14 s. The caller archive did not change in text size or symbol count. The root archive gained 804 text symbols and 309,012 text bytes, including the new binding functions. This comparison includes both the added packages and the corresponding root registration and binding changes. It does not isolate the cost of a package with no declarations. The root and caller stayed within their 9,000 and 7,000 symbol budgets.
+
+### Linked SQLite binaries
+
+`gencaller.py` writes a `link` command next to each caller package. The command imports `go-sqlite3`, creates the same in-memory schema, and executes all 100 caller functions. Each default binary ran successfully, and `go tool nm` found all 100 `caller.UseTnnn` functions in each. Sizes are exact file bytes on Linux amd64 with Go 1.27.4, not sums of archive text.
+
+| Variant | Default bytes | `-ldflags="-s -w"` bytes |
+| --- | ---: | ---: |
+| `master` | 66,489,728 | 48,132,456 |
+| Fluent shells | 55,922,008 | 38,198,248 |
+| Fluent generic-method handles | 39,683,280 | 26,463,336 |
+| Function API with sibling handles | 24,455,416 | 16,583,368 |
+
+From `examples/` on the sibling-handle revision, run `bash ../entrt/spike/tools/mkbench.sh 100` and then:
+
+```sh
+out=../.amp/in/orb-backup
+mkdir -p "$out"
+for variant in master spike gm fn; do
+    go build -o "$out/$variant-default" "./bench_$variant/link"
+    go build -ldflags='-s -w' -o "$out/$variant-stripped" "./bench_$variant/link"
+    stat -c '%n %s' "$out/$variant-default" "$out/$variant-stripped"
+done
+```
+
+The function API binary is about 63% smaller than `master` with default flags and 66% smaller when stripped. The experiment does not isolate the effect of symbol-name length from changes in generated code and other linker metadata.
 
 ## Reproduce
 

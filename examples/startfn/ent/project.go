@@ -43,17 +43,20 @@ var projectNode = &entrt.Node{
 
 func (n *Project) String() string { return projectNode.String(n) }
 
-var Projects = struct {
-	Schema    fn.Schema[*Project, uuid.UUID]
-	ID        fn.Field[*Project, uuid.UUID]
-	Name      fn.Field[*Project, string]
-	Members   fn.Edge[*Project, *User, int]
-	Reviewers fn.Edge[*Project, *User, int]
-}{
-	ID:        fn.FieldOf[*Project, uuid.UUID](projectNode, project.FieldID),
-	Name:      fn.FieldOf[*Project, string](projectNode, project.FieldName),
-	Members:   fn.EdgeOf[*Project, *User, int](projectNode, userNode, newUser, project.EdgeMembers, false),
-	Reviewers: fn.EdgeOf[*Project, *User, int](projectNode, userNode, newUser, project.EdgeReviewers, false),
+var projectSchema fn.Schema[*Project, uuid.UUID]
+
+// FnProjectHandles binds the generated sibling handle package to the root descriptors.
+func FnProjectHandles() (
+	fn.Schema[*Project, uuid.UUID],
+	fn.Field[*Project, uuid.UUID],
+	fn.Field[*Project, string],
+	fn.Edge[*Project, *User, int],
+	fn.Edge[*Project, *User, int],
+) {
+	return projectSchema, fn.FieldOf[*Project, uuid.UUID](projectNode, project.FieldID),
+		fn.FieldOf[*Project, string](projectNode, project.FieldName),
+		fn.EdgeOf[*Project, *User, int](projectNode, userNode, newUser, project.EdgeMembers, false),
+		fn.EdgeOf[*Project, *User, int](projectNode, userNode, newUser, project.EdgeReviewers, false)
 }
 
 func init() {
@@ -67,10 +70,10 @@ func init() {
 			Table: project.ReviewersTable, Target: userNode, Columns: project.ReviewersPrimaryKey,
 		}, func(n *Project) *[]*User { return &n.Edges.Reviewers }),
 	)
-	Projects.Schema = fn.NewSchema[*Project, uuid.UUID](projectNode, newProject,
-		fn.RegisterField(Projects.ID),
-		fn.RegisterField(Projects.Name),
-		fn.RegisterEdge(Projects.Members),
-		fn.RegisterEdge(Projects.Reviewers),
+	projectSchema = fn.NewSchema[*Project, uuid.UUID](projectNode, newProject,
+		entrt.MField[uuid.UUID](project.FieldID),
+		entrt.MField[string](project.FieldName),
+		entrt.MEdge[int](project.EdgeMembers),
+		entrt.MEdge[int](project.EdgeReviewers),
 	)
 }

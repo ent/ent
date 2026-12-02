@@ -41,15 +41,18 @@ var groupNode = &entrt.Node{
 
 func (n *Group) String() string { return groupNode.String(n) }
 
-var Groups = struct {
-	Schema fn.Schema[*Group, int]
-	ID     fn.Field[*Group, int]
-	Name   fn.Field[*Group, string]
-	Users  fn.Edge[*Group, *User, int]
-}{
-	ID:    fn.FieldOf[*Group, int](groupNode, group.FieldID),
-	Name:  fn.FieldOf[*Group, string](groupNode, group.FieldName),
-	Users: fn.EdgeOf[*Group, *User, int](groupNode, userNode, newUser, group.EdgeUsers, false),
+var groupSchema fn.Schema[*Group, int]
+
+// FnGroupHandles binds the generated sibling handle package to the root descriptors.
+func FnGroupHandles() (
+	fn.Schema[*Group, int],
+	fn.Field[*Group, int],
+	fn.Field[*Group, string],
+	fn.Edge[*Group, *User, int],
+) {
+	return groupSchema, fn.FieldOf[*Group, int](groupNode, group.FieldID),
+		fn.FieldOf[*Group, string](groupNode, group.FieldName),
+		fn.EdgeOf[*Group, *User, int](groupNode, userNode, newUser, group.EdgeUsers, false)
 }
 
 func init() {
@@ -59,8 +62,8 @@ func init() {
 			Table: group.UsersTable, Target: userNode, Columns: group.UsersPrimaryKey,
 		}, func(n *Group) *[]*User { return &n.Edges.Users }),
 	)
-	Groups.Schema = fn.NewSchema[*Group, int](groupNode, newGroup,
-		fn.RegisterField(Groups.Name),
-		fn.RegisterEdge(Groups.Users),
+	groupSchema = fn.NewSchema[*Group, int](groupNode, newGroup,
+		entrt.MField[string](group.FieldName),
+		entrt.MEdge[int](group.EdgeUsers),
 	)
 }

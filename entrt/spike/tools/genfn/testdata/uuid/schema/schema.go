@@ -37,3 +37,9 @@ type Token struct{ ent.Schema }
 func (Token) Fields() []ent.Field {
 	return []ent.Field{field.UUID("id", uuid.UUID{})}
 }
+
+type Sheep struct{ ent.Schema }
+
+func (Sheep) Fields() []ent.Field {
+	return []ent.Field{field.String("schema")}
+}

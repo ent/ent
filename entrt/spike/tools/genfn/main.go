@@ -10,6 +10,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 
 	"entgo.io/ent/entc"
 	"entgo.io/ent/entc/gen"
@@ -44,7 +49,10 @@ func generate(schema, target, pkg string) error {
 	if err := validate(g); err != nil {
 		return err
 	}
-	tmpl, err := gen.NewTemplate("fn").Funcs(genTemplateFuncs).Parse(source)
+	names := handleNames(g)
+	funcs := maps.Clone(genTemplateFuncs)
+	funcs["fnHandles"] = func(n *gen.Type) handles { return names[n] }
+	tmpl, err := gen.NewTemplate("fn").Funcs(funcs).Parse(source)
 	if err != nil {
 		return err
 	}
@@ -54,6 +62,7 @@ func generate(schema, target, pkg string) error {
 	gen.Templates = []gen.TypeTemplate{
 		{Name: "model", Format: func(n *gen.Type) string { return n.PackageDir() + ".go" }},
 		{Name: "meta", Format: func(n *gen.Type) string { return n.PackageDir() + "/" + n.PackageDir() + ".go" }},
+		{Name: "helper/fn/handles", Format: func(n *gen.Type) string { return filepath.Join(names[n].Package, "handles.go") }},
 	}
 	gen.GraphTemplates = []gen.GraphTemplate{
 		{Name: "base", Format: "ent.go"},
@@ -61,7 +70,57 @@ func generate(schema, target, pkg string) error {
 		{Name: "schema", Format: "migrate/schema.go"},
 		{Name: "runtime/ent", Format: "runtime.go"},
 	}
+	// entc creates the metadata package directories but not sibling directories
+	// from node template paths.
+	for _, h := range names {
+		if err := os.MkdirAll(filepath.Join(g.Target, h.Package), 0755); err != nil {
+			return err
+		}
+	}
 	return g.Gen()
+}
+
+type handles struct{ Package, Binding, Schema string }
+
+func handleNames(g *gen.Graph) map[*gen.Type]handles {
+	packages := map[string]bool{"migrate": true}
+	bindings := map[string]bool{}
+	for _, n := range g.Nodes {
+		packages[n.PackageDir()] = true
+		bindings[n.Name] = true
+	}
+	plural := gen.Funcs["plural"].(func(string) string)
+	names := make(map[*gen.Type]handles, len(g.Nodes))
+	for _, n := range g.Nodes {
+		pkg := strings.ToLower(plural(n.Name))
+		if packages[pkg] {
+			pkg = freeName(pkg+"fn", packages)
+		}
+		packages[pkg] = true
+		binding := freeName("Fn"+n.Name+"Handles", bindings)
+		bindings[binding] = true
+		vars := map[string]bool{}
+		for _, f := range n.Fields {
+			vars[f.StructField()] = true
+		}
+		for _, e := range n.Edges {
+			vars[e.StructField()] = true
+		}
+		schema := "Schema"
+		if vars[schema] {
+			schema = freeName("SchemaHandle", vars)
+		}
+		names[n] = handles{Package: pkg, Binding: binding, Schema: schema}
+	}
+	return names
+}
+
+func freeName(base string, used map[string]bool) string {
+	name := base
+	for i := 2; used[name]; i++ {
+		name = base + strconv.Itoa(i)
+	}
+	return name
 }
 
 func validate(g *gen.Graph) error {
@@ -79,12 +138,12 @@ func validate(g *gen.Graph) error {
 				return fmt.Errorf("%s.%s: unsupported field type %s", n.Name, f.Name, f.Type)
 			}
 			if f.HasGoType() || f.HasValueScanner() || f.IsEdgeField() || f.UpdateDefault || f.Immutable ||
-				f.Sensitive() || f.IsDeprecated() || f.StructField() == "Schema" {
+				f.Sensitive() || f.IsDeprecated() {
 				return fmt.Errorf("%s.%s: unsupported field configuration", n.Name, f.Name)
 			}
 		}
 		for _, e := range n.Edges {
-			if e.Through != nil || e.Immutable || !e.Optional || e.StructField() == "Schema" {
+			if e.Through != nil || e.Immutable || !e.Optional {
 				return fmt.Errorf("%s.%s: unsupported edge configuration", n.Name, e.Name)
 			}
 		}

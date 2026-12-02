@@ -51,17 +51,20 @@ var carNode = &entrt.Node{
 
 func (n *Car) String() string { return carNode.String(n) }
 
-var Cars = struct {
-	Schema       fn.Schema[*Car, int]
-	ID           fn.Field[*Car, int]
-	Model        fn.Field[*Car, string]
-	RegisteredAt fn.Field[*Car, time.Time]
-	Owner        fn.Edge[*Car, *User, int]
-}{
-	ID:           fn.FieldOf[*Car, int](carNode, car.FieldID),
-	Model:        fn.FieldOf[*Car, string](carNode, car.FieldModel),
-	RegisteredAt: fn.FieldOf[*Car, time.Time](carNode, car.FieldRegisteredAt),
-	Owner:        fn.EdgeOf[*Car, *User, int](carNode, userNode, newUser, car.EdgeOwner, true),
+var carSchema fn.Schema[*Car, int]
+
+// FnCarHandles binds the generated sibling handle package to the root descriptors.
+func FnCarHandles() (
+	fn.Schema[*Car, int],
+	fn.Field[*Car, int],
+	fn.Field[*Car, string],
+	fn.Field[*Car, time.Time],
+	fn.Edge[*Car, *User, int],
+) {
+	return carSchema, fn.FieldOf[*Car, int](carNode, car.FieldID),
+		fn.FieldOf[*Car, string](carNode, car.FieldModel),
+		fn.FieldOf[*Car, time.Time](carNode, car.FieldRegisteredAt),
+		fn.EdgeOf[*Car, *User, int](carNode, userNode, newUser, car.EdgeOwner, true)
 }
 
 func init() {
@@ -71,9 +74,9 @@ func init() {
 			Table: car.OwnerTable, Target: userNode, Columns: []string{car.OwnerColumn}, FK: carNode.FKs[0],
 		}, func(n *Car) **User { return &n.Edges.Owner }),
 	)
-	Cars.Schema = fn.NewSchema[*Car, int](carNode, newCar,
-		fn.RegisterField(Cars.Model),
-		fn.RegisterField(Cars.RegisteredAt),
-		fn.RegisterEdge(Cars.Owner),
+	carSchema = fn.NewSchema[*Car, int](carNode, newCar,
+		entrt.MField[string](car.FieldModel),
+		entrt.MField[time.Time](car.FieldRegisteredAt),
+		entrt.MUniqueEdge[int](car.EdgeOwner),
 	)
 }

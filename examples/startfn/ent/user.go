@@ -53,23 +53,26 @@ var userNode = &entrt.Node{
 
 func (n *User) String() string { return userNode.String(n) }
 
-var Users = struct {
-	Schema  fn.Schema[*User, int]
-	ID      fn.Field[*User, int]
-	Age     fn.Field[*User, int]
-	Name    fn.Field[*User, string]
-	Cars    fn.Edge[*User, *Car, int]
-	Groups  fn.Edge[*User, *Group, int]
-	Project fn.Edge[*User, *Project, uuid.UUID]
-	Reviews fn.Edge[*User, *Project, uuid.UUID]
-}{
-	ID:      fn.FieldOf[*User, int](userNode, user.FieldID),
-	Age:     fn.NumOf[*User, int](userNode, user.FieldAge),
-	Name:    fn.FieldOf[*User, string](userNode, user.FieldName),
-	Cars:    fn.EdgeOf[*User, *Car, int](userNode, carNode, newCar, user.EdgeCars, false),
-	Groups:  fn.EdgeOf[*User, *Group, int](userNode, groupNode, newGroup, user.EdgeGroups, false),
-	Project: fn.EdgeOf[*User, *Project, uuid.UUID](userNode, projectNode, newProject, user.EdgeProject, true),
-	Reviews: fn.EdgeOf[*User, *Project, uuid.UUID](userNode, projectNode, newProject, user.EdgeReviews, false),
+var userSchema fn.Schema[*User, int]
+
+// FnUserHandles binds the generated sibling handle package to the root descriptors.
+func FnUserHandles() (
+	fn.Schema[*User, int],
+	fn.Field[*User, int],
+	fn.Field[*User, int],
+	fn.Field[*User, string],
+	fn.Edge[*User, *Car, int],
+	fn.Edge[*User, *Group, int],
+	fn.Edge[*User, *Project, uuid.UUID],
+	fn.Edge[*User, *Project, uuid.UUID],
+) {
+	return userSchema, fn.FieldOf[*User, int](userNode, user.FieldID),
+		fn.FieldOf[*User, int](userNode, user.FieldAge),
+		fn.FieldOf[*User, string](userNode, user.FieldName),
+		fn.EdgeOf[*User, *Car, int](userNode, carNode, newCar, user.EdgeCars, false),
+		fn.EdgeOf[*User, *Group, int](userNode, groupNode, newGroup, user.EdgeGroups, false),
+		fn.EdgeOf[*User, *Project, uuid.UUID](userNode, projectNode, newProject, user.EdgeProject, true),
+		fn.EdgeOf[*User, *Project, uuid.UUID](userNode, projectNode, newProject, user.EdgeReviews, false)
 }
 
 func init() {
@@ -91,12 +94,12 @@ func init() {
 			Table: user.ReviewsTable, Target: projectNode, Columns: user.ReviewsPrimaryKey,
 		}, func(n *User) *[]*Project { return &n.Edges.Reviews }),
 	)
-	Users.Schema = fn.NewSchema[*User, int](userNode, newUser,
-		fn.RegisterField(Users.Age),
-		fn.RegisterField(Users.Name),
-		fn.RegisterEdge(Users.Cars),
-		fn.RegisterEdge(Users.Groups),
-		fn.RegisterEdge(Users.Project),
-		fn.RegisterEdge(Users.Reviews),
+	userSchema = fn.NewSchema[*User, int](userNode, newUser,
+		entrt.MNum[int](user.FieldAge),
+		entrt.MField[string](user.FieldName),
+		entrt.MEdge[int](user.EdgeCars),
+		entrt.MEdge[int](user.EdgeGroups),
+		entrt.MUniqueEdge[uuid.UUID](user.EdgeProject),
+		entrt.MEdge[uuid.UUID](user.EdgeReviews),
 	)
 }
