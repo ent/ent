@@ -95,7 +95,29 @@ The field value and node types are checked at the call site. Query options carry
 | [`examples/startfn/start_test.go`](../../examples/startfn/start_test.go) | The SQLite flow, including hooks, nested eager loading and traversal. |
 | [`tools/genfn.py`](tools/genfn.py) and [`tools/gencaller.py`](tools/gencaller.py) | The declaration generator and matched caller workloads. |
 
-The generator converts the fluent spike's declarations. It does not integrate with entc. The function API is SQL-only and uses integer entity IDs. It does not provide the full fluent API or expose typed interceptor results. The measurements below do not include runtime throughput, query latency, linked binary size, or a clean build of all packages.
+The measured Python pipeline converts the fluent spike's declarations. The function API is SQL-only and uses integer entity IDs. It does not provide the full fluent API or expose typed interceptor results. The measurements below do not include runtime throughput, query latency, linked binary size, or a clean build of all packages.
+
+### Direct generation prototype
+
+[`tools/genfn`](tools/genfn) loads the Go schema into an entc graph once. It generates models, typed handles and a minimal SQL client from that graph, and uses the existing entc templates for migration, schema metadata, defaults and validators. It does not generate or rewrite the fluent API. The Python generator remains in place for the existing benchmark pipeline.
+
+From `examples/`, generate into a fresh output directory:
+
+```sh
+go run entgo.io/ent/entrt/spike/tools/genfn \
+  -target ./bench_fn/direct/ent \
+  -package entgo.io/ent/examples/bench_fn/direct/ent \
+  ./start/ent/schema
+go build ./bench_fn/direct/ent/...
+```
+
+The prototype targets the integer-ID function API used in the benchmarks below. It covers the getting-started and synthetic schemas, not the full entc feature set. The generated client does not include transactions, and the generator rejects unsupported configurations such as custom IDs, explicit edge fields and schema middleware.
+
+On the 100-schema workload, generation took 1.74, 1.46 and 1.39 s with `genfn`, compared with 5.13, 5.28 and 5.40 s for `ent generate`, `gen2.py`, `gengm.py` and `genfn.py` with their formatting and copy steps. Both pipelines started with fresh copies of the same schemas, used prebuilt generator binaries on Go 1.27.4 with `GOMAXPROCS=8`, and ran after one warm-up. The timings include schema loading, emission and formatting, not compilation of the emitted Go. The direct output had 44,636 lines compared with 42,940 from the rewrite pipeline; the outputs differ in layout and client surface.
+
+`go tool nm -size -type` found 7,690 text symbols in the direct root archive and 6,973 in the rewritten root archive. The direct archive emitted 700 more closure symbols under `entrt.Many` and `entrt.One`; it did not emit more bodies for those functions. The matched caller archives both had 5,220 text symbols and 1,142,526 text bytes. Generated-package rebuild time was not measured for the direct output.
+
+[Buf's plugin protocol](https://buf.build/blog/missing-guide-to-protobuf-plugins) gives each emitter compiled descriptors, not another emitter's source. This prototype uses the same separation in-process with `*gen.Graph`. Buf can also run independent plugin invocations concurrently. This prototype retains entc's existing parallel formatting and does not add concurrency, a plugin protocol, or a graph cache.
 
 ### Generated size and package rebuilds
 
