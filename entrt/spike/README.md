@@ -333,22 +333,49 @@ The earlier reference-only build at `7f9ce39da` in a different orb reported `mas
 
 ### Reflection and unused methods in the linked binary
 
-The reference-only program for `master` retained 422 of the 448 compiled `T000` pointer-receiver method symbols, including compiler wrappers. Go's linker normally marks exported methods of reachable types live if it encounters a reachable `REFLECTMETHOD` symbol. The compiler sets this flag for dynamic reflection lookups such as `reflect.Value.MethodByName` with a nonconstant argument.
+Go's linker marks exported methods of reachable types live if it encounters a reachable `REFLECTMETHOD` symbol. The compiler sets this flag for dynamic reflection lookups such as `reflect.Type.Method(i)` or `reflect.Value.MethodByName(name)` with a nonconstant name.
 
-| `master` link experiment | Linked `T000` method symbols | Linked root-prefixed text symbols | Root-prefixed text bytes |
-| --- | ---: | ---: | ---: |
-| Stock Go 1.27.4 | 422 | 47,260 | 17,224,486 |
-| `text/template` dynamic lookup removed | 422 | 47,260 | 17,224,486 |
-| `field.(*RType).Implements` dynamic lookup removed | 55 | 6,410 | 7,514,619 |
-| Linker reflection retention disabled | 55 | 6,410 | 7,514,619 |
+In the `master` reference binary, generated `ent.init.0` calls `T000.Fields`. `Fields` converts a `*field.stringBuilder` to `ent.Field`. The linker propagates interface visibility from the builder through `*field.Descriptor`, `Descriptor.Info` and `TypeInfo.RType` to `*field.RType`. It retains `(*RType).Implements(reflect.Type) bool` because its name and signature match the reached `reflect.Type.Implements` interface method. This does not require an actual call to Ent's method. Reached calls to the standard method include `database/sql.callValuerValue`, `encoding/json/v2.implements`, `dialect/sql.supportsScan` and `field.(*Descriptor).checkGoType`. This path does not need an enum field. Replacing all four `TypeInfo` forwarders (`ValueScanner`, `Validator`, `Valuer` and `Stringer`) with stubs left 422 linked `T000` method symbols.
 
-Each link uses the same `bench_master` reference-only program and retains all 100 caller functions. Build it with `go build -ldflags=-dumpdep` and count `T` and `t` symbols with `go tool nm -size`. The stock trace shows Atlas's `migrate.TemplateFormatter.Format` reaching `text/template.(*state).evalField`, which is flagged as `REFLECTMETHOD`.
+These links use the reference-only program, the stock Go 1.27.4 linker on Linux amd64, and all 100 caller functions. The `T000` counts include compiler wrappers. Root text counts use `go tool nm -size` and only `T` and `t` names that start with the root import path followed by a dot. File sizes are measured separately with default flags and `-ldflags="-s -w"`.
 
-1. With `go build -overlay`, replace Go 1.27.4's `src/text/template/exec.go` with a copy that omits the `ptr.MethodByName(fieldName)` branch in `evalField`. The template flag disappears, but the method counts do not change.
-2. With a separate overlay, replace [`schema/field/type.go`](../../schema/field/type.go) with a copy in which `(*RType).Implements` returns `false`. This removes its `typ.Method(i)` lookup without changing the method set. The stock linker retains 367 fewer `T000` method symbols. The trace no longer reaches any `REFLECTMETHOD` symbol, including the template lookup, even though the template source is unchanged.
-3. Build `cmd/link` with an overlay that removes `d.reflectSeen = d.reflectSeen || d.ldr.IsReflectMethod(symIdx)` in Go 1.27.4's `src/cmd/link/internal/ld/deadcode.go`. Use `go build -toolexec` with a wrapper that substitutes this linker and runs other tools unchanged. `(*RType).Implements` is the only flagged symbol still reachable with the rule disabled. The method counts match the `(*RType).Implements` overlay.
+| Reference build | Linked / compiled `T000` method symbols | Linked root-prefixed text symbols / bytes | Default file bytes | Stripped file bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `master`, stock | 422 / 448 | 47,260 / 17,224,486 | 64,278,302 | 46,706,951 |
+| `master`, diagnostic `RType.Implements` stub | 55 / 448 | 6,410 / 7,514,619 | 26,906,529 | 20,754,695 |
+| Fluent compatibility shells, stock | 368 / 393 | 42,636 / 5,725,920 | 53,017,440 | 36,770,055 |
+| Fluent compatibility shells, diagnostic `RType.Implements` stub | 18 / 393 | 3,705 / 1,017,050 | 19,032,476 | 13,824,263 |
 
-The reflection rule explains most of the unused methods in this binary. In this workload, Ent's `(*RType).Implements` is enough to trigger the rule without the template lookup. These are diagnostic builds, not safe optimizations: disabling reflection retention or changing `Implements` can break programs that use those methods. The tests do not identify a behaviour-preserving fix. The link measurements also do not measure the runtime cost of disabling inlining.
+Independent dynamic lookups can remove the gain. With the Ent stub in place, calling either `migrate.DefaultFormatter.Format` or `field.String(...).GoType(namedString(...))` restored the `master` count to 422 linked `T000` method symbols and 47,260 root-prefixed text symbols (17,224,486 bytes). The formatter reaches `text/template.(*state).evalField` and its `MethodByName` lookup. The custom field reaches `methods` in [`schema/field/field.go`](../../schema/field/field.go) and its `Method(i)` lookup. The stubbed SQLite execution workload that calls `Schema.Create` linked 51 `T000` method symbols and had no reachable `REFLECTMETHOD`. Importing Atlas or calling that SQLite migration path was not sufficient to trigger the rule; linking template execution was.
+
+No compatible Ent-only fix was selected. One option is a Go linker improvement that avoids retaining Ent's method for an unrelated `reflect.Type` interface call. This requires a change outside Ent and would not remove genuinely reachable reflection. The other option is to change Ent's public descriptor API so arbitrary method-set inspection is not part of the runtime-visible contract. `RType.Methods` is public, can be populated by callers and is serialized as JSON. Checks for a fixed set of known interfaces cannot answer arbitrary callers, and the private live `reflect.Type` is absent from deserialized or caller-built descriptors. Neither approach substitutes for `Implements` without relaxing a constraint.
+
+#### Reproduce the reflection diagnostics
+
+From `examples/`, run `bash ../entrt/spike/tools/mkbench.sh 100` with Go 1.27.4, `GOTOOLCHAIN=local` and `GOMAXPROCS=8`. Recreate the reference-only main used by `benchlink.sh` in a scratch file. For `bench_master` or `bench_spike`, use:
+
+```bash
+variant=bench_master
+mkdir -p ../.amp/in/orb-backup
+out=$(realpath ../.amp/in/orb-backup)
+{
+    printf 'package main\nimport "entgo.io/ent/examples/%s/caller"\nvar sink = []any{\n' "$variant"
+    sed -nE 's/^func (UseT[0-9]+)\(.*/caller.\1,/p' "$variant/caller/caller.go"
+    printf '}\nfunc main() { println(len(sink)) }\n'
+} >"$out/reference.go"
+go build -o "$out/reference" "$out/reference.go"
+go build -ldflags='-s -w' -o "$out/reference-stripped" "$out/reference.go"
+go tool nm -size "$out/reference" >"$out/reference.nm"
+go build -ldflags=-dumpdep -o "$out/reference-trace" "$out/reference.go" >"$out/reference.trace" 2>&1
+```
+
+Count method symbols with the root prefix followed by `.(*T000` and check that `go tool nm` finds 100 `caller.UseTnnn` symbols. For each control, save edited source copies outside the source tree. Map each original absolute path to its replacement absolute path in a Go overlay JSON file of the form `{"Replace":{"/original.go":"/copy.go"}}`. Repeat the build commands with `go build -overlay <overlay.json>` and a separate output name.
+
+1. To measure the method-retention change, replace the body of `(*RType).Implements` in [`schema/field/type.go`](../../schema/field/type.go) with `return false`. Run the stock and stub builds for both reference variants. For the separate forwarder control, preserve `Implements` and replace only the four `TypeInfo` forwarder bodies with `return false`.
+2. To test the template hypothesis, leave Ent unchanged and omit the `ptr.MethodByName(fieldName)` branch in Go's `src/text/template/exec.go`. The trace loses the template's flag but keeps 422 `T000` method symbols. To measure independent triggers in the stubbed `master` build, add `migrate.DefaultFormatter.Format(&migrate.Plan{})` to `main` in one run and `field.String("n").GoType(namedString("")).Descriptor()` with `type namedString string` in another. For the SQLite control with the stub overlay, build `./bench_master/link` instead of `reference.go`.
+3. To inspect conservative interface retention without the broad reflection rule, build `cmd/link` with an overlay that removes `d.reflectSeen = d.reflectSeen || d.ldr.IsReflectMethod(symIdx)` in Go's `src/cmd/link/internal/ld/deadcode.go`. In the same file, log `d.ldr.SymName(symIdx)` and the decoded method signature in the `R_USEIFACEMETHOD` case for `m.name == "Implements"`. Use `go build -toolexec <wrapper>` with a wrapper that replaces the `link` tool with this binary and forwards every other tool unchanged. Build the unmodified reference main with `-ldflags=-dumpdep` to inspect the dependency and interface-call edges. `(*RType).Implements` is the only flagged symbol still reachable with the broad rule disabled, and the link retains 55 `T000` method symbols.
+
+The overlays are diagnostic controls, not safe optimizations. They change interface checks or the linker's treatment of code that applications can use.
 
 ## Reproduce
 
