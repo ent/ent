@@ -309,6 +309,47 @@ done
 
 The function API binary is about 63% smaller than `master` with default flags and 66% smaller when stripped. The experiment does not isolate the effect of symbol-name length from changes in generated code and other linker metadata.
 
+### Link flags on reference-only binaries
+
+[`benchlink.sh`](tools/benchlink.sh) builds a separate program that stores all 100 `caller.UseTnnn` functions in a slice and prints its length. It neither executes the functions nor opens a database. The script checks that all 100 caller functions appear in each default binary. From `examples/`, run `bash ../entrt/spike/tools/mkbench.sh 100` and `bash ../entrt/spike/tools/benchlink.sh` with Go 1.27.4, `GOTOOLCHAIN=local` and `GOMAXPROCS=8`. The results below are file sizes in bytes on Linux amd64.
+
+| Variant | Default | `-ldflags=-w` | `-ldflags="-s -w"` | `-gcflags=all=-l` | `-gcflags=all=-l -ldflags="-s -w"` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `master` | 64,277,790 | 52,808,108 | 46,706,951 | 48,038,486 | 35,447,047 |
+| Fluent shells | 53,017,608 | 44,878,382 | 36,770,055 | 44,429,589 | 30,474,503 |
+| Fluent generic-method handles | 36,739,064 | 31,022,942 | 25,252,103 | 31,483,699 | 21,385,479 |
+| Function API with sibling handles | 20,926,495 | 16,794,997 | 15,155,463 | 18,438,433 | 13,402,375 |
+
+`go tool nm -size` counts `T` and `t` symbols and sums their text sizes. The root archive includes compiler-emitted functions from packages instantiated in the root package. In the binary, a symbol that contains the root import path can belong to a generated subpackage or a generic instantiation elsewhere. A root-prefixed name starts with the root import path followed by a dot and excludes both cases. Neither binary filter is a symbol-by-symbol intersection with the archive.
+
+| Variant | Root archive symbols / bytes | Default binary, contains root path: symbols / bytes | Default binary, root prefix: symbols / bytes |
+| --- | ---: | ---: | ---: |
+| `master` | 63,979 / 19,561,012 | 55,565 / 19,452,634 | 47,260 / 17,224,486 |
+| Fluent shells | 65,388 / 8,685,559 | 63,141 / 8,324,668 | 42,636 / 5,725,920 |
+| Fluent generic-method handles | 41,894 / 6,346,426 | 26,738 / 4,213,719 | 2,233 / 593,271 |
+| Function API with sibling handles | 8,673 / 2,187,693 | 2,609 / 1,397,363 | 2,104 / 990,615 |
+
+The earlier reference-only build at `7f9ce39da` in a different orb reported `master` at 64,220,774 bytes by default and 46,653,703 when stripped. Those results are within 0.12% of this run, and both runs count 47,260 root-prefixed `master` symbols. The earlier function API build was 20,223,611 bytes by default and 14,516,487 when stripped. That revision had handles in the root package instead of sibling packages. The two runs also used different build paths and harnesses, so the byte differences cannot be attributed solely to the handle layout.
+
+### Reflection and unused methods in the linked binary
+
+The reference-only program for `master` retained 422 of the 448 compiled `T000` pointer-receiver method symbols, including compiler wrappers. Go's linker normally marks exported methods of reachable types live if it encounters a reachable `REFLECTMETHOD` symbol. The compiler sets this flag for dynamic reflection lookups such as `reflect.Value.MethodByName` with a nonconstant argument.
+
+| `master` link experiment | Linked `T000` method symbols | Linked root-prefixed text symbols | Root-prefixed text bytes |
+| --- | ---: | ---: | ---: |
+| Stock Go 1.27.4 | 422 | 47,260 | 17,224,486 |
+| `text/template` dynamic lookup removed | 422 | 47,260 | 17,224,486 |
+| `field.(*RType).Implements` dynamic lookup removed | 55 | 6,410 | 7,514,619 |
+| Linker reflection retention disabled | 55 | 6,410 | 7,514,619 |
+
+Each link uses the same `bench_master` reference-only program and retains all 100 caller functions. Build it with `go build -ldflags=-dumpdep` and count `T` and `t` symbols with `go tool nm -size`. The stock trace shows Atlas's `migrate.TemplateFormatter.Format` reaching `text/template.(*state).evalField`, which is flagged as `REFLECTMETHOD`.
+
+1. With `go build -overlay`, replace Go 1.27.4's `src/text/template/exec.go` with a copy that omits the `ptr.MethodByName(fieldName)` branch in `evalField`. The template flag disappears, but the method counts do not change.
+2. With a separate overlay, replace [`schema/field/type.go`](../../schema/field/type.go) with a copy in which `(*RType).Implements` returns `false`. This removes its `typ.Method(i)` lookup without changing the method set. The stock linker retains 367 fewer `T000` method symbols. The trace no longer reaches any `REFLECTMETHOD` symbol, including the template lookup, even though the template source is unchanged.
+3. Build `cmd/link` with an overlay that removes `d.reflectSeen = d.reflectSeen || d.ldr.IsReflectMethod(symIdx)` in Go 1.27.4's `src/cmd/link/internal/ld/deadcode.go`. Use `go build -toolexec` with a wrapper that substitutes this linker and runs other tools unchanged. `(*RType).Implements` is the only flagged symbol still reachable with the rule disabled. The method counts match the `(*RType).Implements` overlay.
+
+The reflection rule explains most of the unused methods in this binary. In this workload, Ent's `(*RType).Implements` is enough to trigger the rule without the template lookup. These are diagnostic builds, not safe optimizations: disabling reflection retention or changing `Implements` can break programs that use those methods. The tests do not identify a behaviour-preserving fix. The link measurements also do not measure the runtime cost of disabling inlining.
+
 ## Reproduce
 
 Run from `examples/`. The benchmark project is written to `examples/bench_master` and `examples/bench_spike`, which Git ignores.
