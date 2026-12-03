@@ -14,6 +14,8 @@ import (
 	"entgo.io/ent/examples/queryruntime/ent/task"
 	"entgo.io/ent/schema/field"
 	"github.com/google/uuid"
+
+	entCreateRuntime "entgo.io/ent/entrt"
 )
 
 // TaskCreate is the builder for creating a Task entity.
@@ -483,55 +485,35 @@ func (_c *TaskCreateBulk) Save(ctx context.Context) ([]*Task, error) {
 	if _c.err != nil {
 		return nil, _c.err
 	}
-	specs := make([]*sqlgraph.CreateSpec, len(_c.builders))
-	nodes := make([]*Task, len(_c.builders))
-	mutators := make([]Mutator, len(_c.builders))
-	for i := range _c.builders {
-		func(i int, root context.Context) {
-			builder := _c.builders[i]
-			builder.defaults()
-			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
-				mutation, ok := m.(*TaskMutation)
-				if !ok {
-					return nil, fmt.Errorf("unexpected mutation type %T", m)
-				}
-				if err := builder.check(); err != nil {
-					return nil, err
-				}
-				builder.mutation = mutation
-				var err error
-				nodes[i], specs[i] = builder.createSpec()
-				if i < len(mutators)-1 {
-					_, err = mutators[i+1].Mutate(root, _c.builders[i+1].mutation)
-				} else {
-					spec := &sqlgraph.BatchCreateSpec{Nodes: specs}
-					spec.OnConflict = _c.conflict
-					// Invoke the actual operation on the latest mutation in the chain.
-					if err = sqlgraph.BatchCreate(ctx, _c.driver, spec); err != nil {
-						if sqlgraph.IsConstraintError(err) {
-							err = &ConstraintError{msg: err.Error(), wrap: err}
-						}
-					}
-				}
-				if err != nil {
-					return nil, err
-				}
-				mutation.id = &nodes[i].ID
-				mutation.done = true
-				return nodes[i], nil
-			})
-			for i := len(builder.hooks) - 1; i >= 0; i-- {
-				mut = builder.hooks[i](mut)
+	return entCreateRuntime.SQLCreateBulk(ctx, _c.builders,
+		func(b *TaskCreate) []Hook {
+			b.defaults()
+			return b.hooks
+		},
+		(*TaskCreate).Mutation,
+		func(b *TaskCreate, m *TaskMutation) (*Task, *sqlgraph.CreateSpec, error) {
+			if err := b.check(); err != nil {
+				return nil, nil, err
 			}
-			mutators[i] = mut
-		}(i, ctx)
-	}
-	if len(mutators) > 0 {
-		if _, err := mutators[0].Mutate(ctx, _c.builders[0].mutation); err != nil {
-			return nil, err
-		}
-	}
-	return nodes, nil
+			b.mutation = m
+			n, spec := b.createSpec()
+			return n, spec, nil
+		},
+		func(m *TaskMutation, n *Task, spec *sqlgraph.CreateSpec) error {
+			m.id = &n.ID
+			m.done = true
+			return nil
+		},
+		func(ctx context.Context, specs []*sqlgraph.CreateSpec) error {
+			spec := &sqlgraph.BatchCreateSpec{Nodes: specs}
+			spec.OnConflict = _c.conflict
+			err := sqlgraph.BatchCreate(ctx, _c.driver, spec)
+			if sqlgraph.IsConstraintError(err) {
+				return &ConstraintError{msg: err.Error(), wrap: err}
+			}
+			return err
+		},
+	)
 }
 
 // SaveX is like Save, but panics if an error occurs.
