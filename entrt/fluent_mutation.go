@@ -41,7 +41,8 @@ func FluentAdded[V any](s *FluentSlot) (v V, ok bool) {
 
 func FluentAppend[S ~[]V, V any](s *FluentSlot, values S) {
 	current, _ := s.appended.(S)
-	s.appended = append(current, values...)
+	current = append(current, values...)
+	s.appended = current
 }
 
 func FluentAppended[S ~[]V, V any](s *FluentSlot) (S, bool) {
