@@ -100,7 +100,7 @@ func (c *Config) Load() (*SchemaSpec, error) {
 		return nil, fmt.Errorf("entc/load: write file %s: %w", target, err)
 	}
 	defer os.RemoveAll(".entc")
-	out, err := gocmd("run", target, c.BuildFlags, registrar != "")
+	out, err := gocmd("run", c.BuildFlags, registrar != "", target)
 	if err != nil {
 		return nil, fmt.Errorf("entc/load: %w", err)
 	}
@@ -335,23 +335,38 @@ func filename(pkg string) string {
 // methodRegistrar finds the recorder in the schema's build context, not in the
 // generator's. Older versions of field record methods without a registrar.
 func methodRegistrar(buildFlags []string) (string, error) {
-	const path = "entgo.io/ent/entc/load/legacymethods"
+	const (
+		registrar = "entgo.io/ent/entc/load/legacymethods"
+		registry  = "entgo.io/ent/internal/schematype"
+	)
 	flags := slices.Concat(buildFlags, []string{"-find", "-e", "-f", "{{if .Dir}}{{.ImportPath}}{{end}}"})
-	out, err := gocmd("list", path, flags, false)
-	return strings.TrimSpace(out), err
+	out, err := gocmd("list", flags, false, registrar, registry)
+	if err != nil {
+		return "", err
+	}
+	pkgs := strings.Fields(out)
+	if slices.Contains(pkgs, registrar) {
+		return registrar, nil
+	}
+	// The runtime registry is vendored with schema/field even when the
+	// generator packages are not. This version cannot record methods alone.
+	if slices.Contains(pkgs, registry) {
+		return "", fmt.Errorf("%s is unavailable, but the schema's ent version requires it; run generation with GOFLAGS=-mod=mod or add entgo.io/ent/cmd/ent as a Go tool and rerun go mod vendor", registrar)
+	}
+	return "", nil
 }
 
 // golist checks if 'go list' can be executed on the given target.
 func golist(target string, buildFlags []string) error {
-	_, err := gocmd("list", target, buildFlags, false)
+	_, err := gocmd("list", buildFlags, false, target)
 	return err
 }
 
 // goCmd runs a go command and returns its output.
-func gocmd(command, target string, buildFlags []string, recordMethods bool) (string, error) {
+func gocmd(command string, buildFlags []string, recordMethods bool, targets ...string) (string, error) {
 	args := []string{command}
 	args = append(args, buildFlags...)
-	args = append(args, target)
+	args = append(args, targets...)
 	cmd := exec.Command("go", args...)
 	if recordMethods {
 		cmd.Env = append(cmd.Environ(), schematype.LoaderEnv+"=1")
