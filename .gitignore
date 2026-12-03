@@ -3,4 +3,6 @@ examples/bench_master/
 examples/bench_spike/
 examples/bench_gm/
 examples/bench_fn/
+examples/bench_direct_stock/
+examples/bench_direct_query/
 .amp/portals/*
