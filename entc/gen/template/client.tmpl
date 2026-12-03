@@ -55,6 +55,7 @@ import (
 	"context"
 	"log"
 
+	"entgo.io/ent"
 	"{{ $.Config.Package }}/migrate"
 	{{ range $n := $.Nodes }}
 		{{ $n.PackageAlias }} "{{ $n.Config.Package }}/{{ $n.PackageDir }}"
