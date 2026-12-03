@@ -503,7 +503,7 @@ func ({{ $receiver }} *{{ $builder }}) ExecX(ctx context.Context) {
 			{{- if $.HasDefault }}
 				b.defaults()
 			{{- end }}
-			return b.hooks.Hooks
+			return b.hooks
 		},
 		(*{{ $create }}).Mutation,
 		func(b *{{ $create }}, m *{{ $mutation }}) (*{{ $.Name }}, *sqlgraph.CreateSpec, error) {

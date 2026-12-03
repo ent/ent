@@ -24,13 +24,12 @@ import entCreateRuntime "entgo.io/ent/entrt"
 {{ $builder := $.CreateName }}
 {{ $receiver := $.CreateReceiver }}
 {{ $mutation := print $receiver ".mutation" }}
-{{ $base := printf "entCreateRuntime.FluentCreate[*%s, %s, *%s]" $.Name $.MutationName $.MutationName }}
 
 // {{ $builder }} is the builder for creating a {{ $.Name }} entity.
 type {{ $builder }} struct {
 	config
 	mutation *{{  $.MutationName }}
-	hooks {{ if $shared }}{{ $base }}{{ else }}[]Hook{{ end }}
+	hooks []Hook
 	{{- /* Additional fields to add to the builder. */}}
 	{{- $tmpl := printf "dialect/%s/create/fields" $.Storage }}
 	{{- if hasTemplate $tmpl }}
@@ -40,7 +39,7 @@ type {{ $builder }} struct {
 
 {{ if $shared }}
 func new{{ $builder }}(c config, mutation *{{ $.MutationName }}, hooks []Hook) *{{ $builder }} {
-	return &{{ $builder }}{config: c, mutation: mutation, hooks: {{ $base }}{Hooks: hooks}}
+	return &{{ $builder }}{config: c, mutation: mutation, hooks: hooks}
 }
 {{ end }}
 
@@ -59,11 +58,7 @@ func ({{ $receiver }} *{{ $builder }}) Save(ctx context.Context) (*{{ $.Name }},
 			{{ $receiver }}.defaults()
 		{{- end }}
 	{{- end }}
-	{{- if $shared }}
-	return {{ $receiver }}.hooks.Save(ctx, {{ $receiver }}.{{ $.Storage }}Save, {{ $mutation }})
-	{{- else }}
 	return withHooks(ctx, {{ $receiver }}.{{ $.Storage }}Save, {{ $mutation }}, {{ $receiver }}.hooks)
-	{{- end }}
 }
 
 // SaveX calls Save and panics if Save returns an error.

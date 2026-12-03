@@ -22,12 +22,12 @@ import (
 type TaskCreate struct {
 	config
 	mutation *TaskMutation
-	hooks    entCreateRuntime.FluentCreate[*Task, TaskMutation, *TaskMutation]
+	hooks    []Hook
 	conflict []sql.ConflictOption
 }
 
 func newTaskCreate(c config, mutation *TaskMutation, hooks []Hook) *TaskCreate {
-	return &TaskCreate{config: c, mutation: mutation, hooks: entCreateRuntime.FluentCreate[*Task, TaskMutation, *TaskMutation]{Hooks: hooks}}
+	return &TaskCreate{config: c, mutation: mutation, hooks: hooks}
 }
 
 // SetTitle sets the "title" field.
@@ -91,7 +91,7 @@ func (_c *TaskCreate) Save(ctx context.Context) (*Task, error) {
 	if err := _c.defaults(); err != nil {
 		return nil, err
 	}
-	return _c.hooks.Save(ctx, _c.sqlSave, _c.mutation)
+	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
 // SaveX calls Save and panics if Save returns an error.
@@ -474,7 +474,7 @@ func (_c *TaskCreateBulk) Save(ctx context.Context) ([]*Task, error) {
 	return entCreateRuntime.SQLCreateBulk(ctx, _c.builders,
 		func(b *TaskCreate) []Hook {
 			b.defaults()
-			return b.hooks.Hooks
+			return b.hooks
 		},
 		(*TaskCreate).Mutation,
 		func(b *TaskCreate, m *TaskMutation) (*Task, *sqlgraph.CreateSpec, error) {

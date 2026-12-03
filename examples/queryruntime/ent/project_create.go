@@ -22,12 +22,12 @@ import (
 type ProjectCreate struct {
 	config
 	mutation *ProjectMutation
-	hooks    entCreateRuntime.FluentCreate[*Project, ProjectMutation, *ProjectMutation]
+	hooks    []Hook
 	conflict []sql.ConflictOption
 }
 
 func newProjectCreate(c config, mutation *ProjectMutation, hooks []Hook) *ProjectCreate {
-	return &ProjectCreate{config: c, mutation: mutation, hooks: entCreateRuntime.FluentCreate[*Project, ProjectMutation, *ProjectMutation]{Hooks: hooks}}
+	return &ProjectCreate{config: c, mutation: mutation, hooks: hooks}
 }
 
 // SetName sets the "name" field.
@@ -73,7 +73,7 @@ func (_c *ProjectCreate) Mutation() *ProjectMutation {
 // Save creates the Project in the database.
 func (_c *ProjectCreate) Save(ctx context.Context) (*Project, error) {
 	_c.defaults()
-	return _c.hooks.Save(ctx, _c.sqlSave, _c.mutation)
+	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
 // SaveX calls Save and panics if Save returns an error.
@@ -340,7 +340,7 @@ func (_c *ProjectCreateBulk) Save(ctx context.Context) ([]*Project, error) {
 	return entCreateRuntime.SQLCreateBulk(ctx, _c.builders,
 		func(b *ProjectCreate) []Hook {
 			b.defaults()
-			return b.hooks.Hooks
+			return b.hooks
 		},
 		(*ProjectCreate).Mutation,
 		func(b *ProjectCreate, m *ProjectMutation) (*Project, *sqlgraph.CreateSpec, error) {

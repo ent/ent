@@ -24,12 +24,6 @@ import "entgo.io/ent/entrt"
 	{{- end }}
 {{- end }}
 
-type mutationStorage [{{ len $slots }}]entrt.FluentSlot
-type mutationBase = entrt.FluentMutation[predicate.{{ $.Name }}, mutationStorage, *mutationStorage]
-
-func (*mutationStorage) MutationSchema() *entrt.FluentMutationSchema { return &mutationSchema }
-func (s *mutationStorage) MutationSlots() []entrt.FluentSlot { return s[:] }
-
 var mutationSchema = entrt.FluentMutationSchema{
 	Type: "{{ $.Name }}", CompositeID: {{ $.HasCompositeID }},
 	Fields: []entrt.FluentField{
@@ -52,12 +46,50 @@ var mutationSchema = entrt.FluentMutationSchema{
 }
 
 // Mutation represents an operation that mutates the {{ $.Name }} nodes in the graph.
-type Mutation struct { mutationBase }
+type Mutation struct {
+	op ent.Op
+	typ string
+	slots [{{ len $slots }}]entrt.FluentSlot
+	cleared map[string]struct{}
+	predicates []predicate.{{ $.Name }}
+}
 
 // NewMutation creates a new Mutation for the {{ $.Name }} entity.
-func NewMutation(op ent.Op) *Mutation { return &Mutation{entrt.NewFluentMutation[predicate.{{ $.Name }}, mutationStorage](op)} }
+func NewMutation(op ent.Op) *Mutation { return &Mutation{op: op, typ: mutationSchema.Type, cleared: make(map[string]struct{})} }
 
-func (m *Mutation) slot(i int) *entrt.FluentSlot { return entrt.FluentMutationSlot(&m.mutationBase, i) }
+func (m *Mutation) slot(i int) *entrt.FluentSlot { return &m.slots[i] }
+func (m *Mutation) state() entrt.FluentMutation { return entrt.FluentMutation{Schema: &mutationSchema, Slots: m.slots[:], Cleared: m.cleared} }
+
+func (m *Mutation) Op() ent.Op { return m.op }
+func (m *Mutation) SetOp(op ent.Op) { m.op = op }
+func (m *Mutation) Type() string { return m.typ }
+func (m *Mutation) Predicates() []predicate.{{ $.Name }} { return m.predicates }
+func (m *Mutation) Where(ps ...predicate.{{ $.Name }}) { m.predicates = append(m.predicates, ps...) }
+func (m *Mutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.{{ $.Name }}, len(ps))
+	for i := range ps { p[i] = ps[i] }
+	m.Where(p...)
+}
+
+{{- range $method := list "Fields" "AddedFields" "ClearedFields" "AddedEdges" "RemovedEdges" "ClearedEdges" }}
+func (m *Mutation) {{ $method }}() []string { return m.state().{{ $method }}() }
+{{- end }}
+{{- range $method := list "Field" "AddedField" }}
+func (m *Mutation) {{ $method }}(name string) (ent.Value, bool) { return m.state().{{ $method }}(name) }
+{{- end }}
+{{- range $method := list "SetField" "AddField" }}
+func (m *Mutation) {{ $method }}(name string, value ent.Value) error { return m.state().{{ $method }}(name, value) }
+{{- end }}
+{{- range $method := list "FieldCleared" "EdgeCleared" }}
+func (m *Mutation) {{ $method }}(name string) bool { return m.state().{{ $method }}(name) }
+{{- end }}
+{{- range $method := list "ClearField" "ResetField" "ClearEdge" "ResetEdge" }}
+func (m *Mutation) {{ $method }}(name string) error { return m.state().{{ $method }}(name) }
+{{- end }}
+{{- range $method := list "AddedIDs" "RemovedIDs" }}
+func (m *Mutation) {{ $method }}(name string) []ent.Value { return m.state().{{ $method }}(name) }
+{{- end }}
+func (m *Mutation) OldField(ctx context.Context, name string) (ent.Value, error) { return m.state().OldField(ctx, name) }
 
 {{ range $i, $f := $.Fields }}
 	{{- $type := replace $f.Type.String $prefix "" }}
@@ -110,7 +142,7 @@ func (m *Mutation) slot(i int) *entrt.FluentSlot { return entrt.FluentMutationSl
 	// {{ $e.StructField }}IDs returns IDs assigned to the "{{ $e.Name }}" edge.
 	func (m *Mutation) {{ $e.StructField }}IDs() []{{ $id }} { return entrt.FluentEdgeIDs[{{ $id }}](m.slot({{ $slot }}), {{ $e.Unique }}, false) }
 	// {{ $e.MutationClear }} clears the "{{ $e.Name }}" edge.
-	func (m *Mutation) {{ $e.MutationClear }}() { entrt.FluentClearEdge(&m.mutationBase, mutationSchema.Edges[{{ $i }}]) }
+	func (m *Mutation) {{ $e.MutationClear }}() { m.state().ClearEdgeSlot(mutationSchema.Edges[{{ $i }}]) }
 	// {{ $e.MutationCleared }} reports whether "{{ $e.Name }}" was cleared.
 	func (m *Mutation) {{ $e.MutationCleared }}() bool { return {{ with $e.Field }}{{ if .Optional }}m.{{ .MutationCleared }}() || {{ end }}{{ end }}m.EdgeCleared({{ $e.Constant }}) }
 	// {{ $e.MutationReset }} resets all changes to the "{{ $e.Name }}" edge.

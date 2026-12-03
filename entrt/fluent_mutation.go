@@ -9,7 +9,6 @@ import (
 	"fmt"
 
 	"entgo.io/ent"
-	"entgo.io/ent/dialect/sql"
 )
 
 // FluentSlot stores one field or edge's mutation state. Generated mutations
@@ -150,61 +149,27 @@ type FluentMutationSchema struct {
 	Edges       []FluentEdge
 }
 
-type fluentStorage[S any] interface {
-	*S
-	MutationSchema() *FluentMutationSchema
-	MutationSlots() []FluentSlot
+// FluentMutation is a view of a concrete mutation's slots. Generate the view
+// on demand so shallow copies still own independent scalar slots, without
+// exporting instantiated generic method sets to importing packages.
+type FluentMutation struct {
+	Schema  *FluentMutationSchema
+	Slots   []FluentSlot
+	Cleared map[string]struct{}
 }
 
-// FluentMutation is the shared base of a generated SQL mutation. S is the
-// generated fixed-size slot array; assigning the base preserves slot values.
-type FluentMutation[P ~func(*sql.Selector), S any, SP fluentStorage[S]] struct {
-	op         ent.Op
-	typ        string
-	slots      S
-	cleared    map[string]struct{}
-	predicates []P
-}
-
-func NewFluentMutation[P ~func(*sql.Selector), S any, SP fluentStorage[S]](op ent.Op) FluentMutation[P, S, SP] {
-	var s SP
-	return FluentMutation[P, S, SP]{op: op, typ: s.MutationSchema().Type, cleared: make(map[string]struct{})}
-}
-
-func (m *FluentMutation[P, S, SP]) schema() *FluentMutationSchema {
-	return SP(&m.slots).MutationSchema()
-}
-
-func FluentMutationSlot[P ~func(*sql.Selector), S any, SP fluentStorage[S]](m *FluentMutation[P, S, SP], i int) *FluentSlot {
-	return &SP(&m.slots).MutationSlots()[i]
-}
-
-func (m *FluentMutation[P, S, SP]) Op() ent.Op      { return m.op }
-func (m *FluentMutation[P, S, SP]) SetOp(op ent.Op) { m.op = op }
-func (m *FluentMutation[P, S, SP]) Type() string    { return m.typ }
-func (m *FluentMutation[P, S, SP]) Predicates() []P { return m.predicates }
-func (m *FluentMutation[P, S, SP]) Where(ps ...P)   { m.predicates = append(m.predicates, ps...) }
-
-func (m *FluentMutation[P, S, SP]) WhereP(ps ...func(*sql.Selector)) {
-	p := make([]P, len(ps))
-	for i := range ps {
-		p[i] = ps[i]
-	}
-	m.Where(p...)
-}
-
-func (m *FluentMutation[P, S, SP]) Fields() []string {
-	fields := make([]string, 0, len(m.schema().Fields))
-	for _, f := range m.schema().Fields {
-		if FluentMutationSlot(m, f.Slot).present {
+func (m FluentMutation) Fields() []string {
+	fields := make([]string, 0, len(m.Schema.Fields))
+	for _, f := range m.Schema.Fields {
+		if m.Slots[f.Slot].present {
 			fields = append(fields, f.Name)
 		}
 	}
 	return fields
 }
 
-func (m *FluentMutation[P, S, SP]) field(name string) (f FluentField, ok bool) {
-	for _, f := range m.schema().Fields {
+func (m FluentMutation) field(name string) (f FluentField, ok bool) {
+	for _, f := range m.Schema.Fields {
 		if f.Name == name {
 			return f, true
 		}
@@ -212,63 +177,63 @@ func (m *FluentMutation[P, S, SP]) field(name string) (f FluentField, ok bool) {
 	return f, false
 }
 
-func (m *FluentMutation[P, S, SP]) Field(name string) (ent.Value, bool) {
+func (m FluentMutation) Field(name string) (ent.Value, bool) {
 	if f, ok := m.field(name); ok {
-		return f.get(FluentMutationSlot(m, f.Slot))
+		return f.get(&m.Slots[f.Slot])
 	}
 	return nil, false
 }
 
-func (m *FluentMutation[P, S, SP]) SetField(name string, value ent.Value) error {
+func (m FluentMutation) SetField(name string, value ent.Value) error {
 	if f, ok := m.field(name); ok {
-		if f.set(FluentMutationSlot(m, f.Slot), value) {
+		if f.set(&m.Slots[f.Slot], value) {
 			return nil
 		}
 		return fmt.Errorf("unexpected type %T for field %s", value, name)
 	}
-	return fmt.Errorf("unknown %s field %s", m.schema().Type, name)
+	return fmt.Errorf("unknown %s field %s", m.Schema.Type, name)
 }
 
-func (m *FluentMutation[P, S, SP]) OldField(_ context.Context, name string) (ent.Value, error) {
-	if s := m.schema(); s.CompositeID {
+func (m FluentMutation) OldField(_ context.Context, name string) (ent.Value, error) {
+	if s := m.Schema; s.CompositeID {
 		return nil, fmt.Errorf("edge schema %s does not support getting old values", s.Type)
 	}
-	return nil, fmt.Errorf("unknown %s field %s", m.schema().Type, name)
+	return nil, fmt.Errorf("unknown %s field %s", m.Schema.Type, name)
 }
 
-func (m *FluentMutation[P, S, SP]) AddedFields() (names []string) {
-	for _, f := range m.schema().Fields {
-		if f.add != nil && FluentMutationSlot(m, f.Slot).added != nil {
+func (m FluentMutation) AddedFields() (names []string) {
+	for _, f := range m.Schema.Fields {
+		if f.add != nil && m.Slots[f.Slot].added != nil {
 			names = append(names, f.Name)
 		}
 	}
 	return
 }
 
-func (m *FluentMutation[P, S, SP]) AddedField(name string) (ent.Value, bool) {
+func (m FluentMutation) AddedField(name string) (ent.Value, bool) {
 	if f, ok := m.field(name); ok && f.added != nil {
-		return f.added(FluentMutationSlot(m, f.Slot))
+		return f.added(&m.Slots[f.Slot])
 	}
 	return nil, false
 }
 
-func (m *FluentMutation[P, S, SP]) AddField(name string, value ent.Value) error {
+func (m FluentMutation) AddField(name string, value ent.Value) error {
 	if f, ok := m.field(name); ok && f.add != nil {
-		if f.add(FluentMutationSlot(m, f.Slot), value) {
+		if f.add(&m.Slots[f.Slot], value) {
 			return nil
 		}
 		return fmt.Errorf("unexpected type %T for field %s", value, name)
 	}
-	return fmt.Errorf("unknown %s numeric field %s", m.schema().Type, name)
+	return fmt.Errorf("unknown %s numeric field %s", m.Schema.Type, name)
 }
 
-func (m *FluentMutation[P, S, SP]) FieldCleared(name string) bool {
-	_, ok := m.cleared[name]
+func (m FluentMutation) FieldCleared(name string) bool {
+	_, ok := m.Cleared[name]
 	return ok
 }
 
-func (m *FluentMutation[P, S, SP]) ClearedFields() (names []string) {
-	for _, f := range m.schema().Fields {
+func (m FluentMutation) ClearedFields() (names []string) {
+	for _, f := range m.Schema.Fields {
 		if f.Clearable && m.FieldCleared(f.Name) {
 			names = append(names, f.Name)
 		}
@@ -276,33 +241,33 @@ func (m *FluentMutation[P, S, SP]) ClearedFields() (names []string) {
 	return
 }
 
-func (m *FluentMutation[P, S, SP]) ClearField(name string) error {
+func (m FluentMutation) ClearField(name string) error {
 	if f, ok := m.field(name); ok && f.Clearable {
 		m.resetField(f)
-		m.cleared[name] = struct{}{}
+		m.Cleared[name] = struct{}{}
 		return nil
 	}
-	return fmt.Errorf("unknown %s nullable field %s", m.schema().Type, name)
+	return fmt.Errorf("unknown %s nullable field %s", m.Schema.Type, name)
 }
 
-func (m *FluentMutation[P, S, SP]) ResetField(name string) error {
+func (m FluentMutation) ResetField(name string) error {
 	if f, ok := m.field(name); ok {
 		m.resetField(f)
 		if f.Clearable {
-			delete(m.cleared, name)
+			delete(m.Cleared, name)
 		}
 		return nil
 	}
-	return fmt.Errorf("unknown %s field %s", m.schema().Type, name)
+	return fmt.Errorf("unknown %s field %s", m.Schema.Type, name)
 }
 
-func (m *FluentMutation[P, S, SP]) resetField(f FluentField) {
-	s := FluentMutationSlot(m, f.Slot)
+func (m FluentMutation) resetField(f FluentField) {
+	s := &m.Slots[f.Slot]
 	s.value, s.present, s.added, s.appended = nil, false, nil, nil
 }
 
-func (m *FluentMutation[P, S, SP]) edge(name string) (e FluentEdge, ok bool) {
-	for _, e := range m.schema().Edges {
+func (m FluentMutation) edge(name string) (e FluentEdge, ok bool) {
+	for _, e := range m.Schema.Edges {
 		if e.Name == name {
 			return e, true
 		}
@@ -310,59 +275,59 @@ func (m *FluentMutation[P, S, SP]) edge(name string) (e FluentEdge, ok bool) {
 	return e, false
 }
 
-func FluentClearEdge[P ~func(*sql.Selector), S any, SP fluentStorage[S]](m *FluentMutation[P, S, SP], e FluentEdge) {
-	FluentMutationSlot(m, e.Slot).cleared = true
+func (m FluentMutation) ClearEdgeSlot(e FluentEdge) {
+	m.Slots[e.Slot].cleared = true
 	if e.Field != "" {
-		m.cleared[e.Field] = struct{}{}
+		m.Cleared[e.Field] = struct{}{}
 	}
 }
 
-func (m *FluentMutation[P, S, SP]) ClearEdge(name string) error {
+func (m FluentMutation) ClearEdge(name string) error {
 	if e, ok := m.edge(name); ok && e.Unique {
-		FluentClearEdge(m, e)
+		m.ClearEdgeSlot(e)
 		return nil
 	}
-	return fmt.Errorf("unknown %s unique edge %s", m.schema().Type, name)
+	return fmt.Errorf("unknown %s unique edge %s", m.Schema.Type, name)
 }
 
-func (m *FluentMutation[P, S, SP]) ResetEdge(name string) error {
+func (m FluentMutation) ResetEdge(name string) error {
 	if e, ok := m.edge(name); ok {
-		*FluentMutationSlot(m, e.Slot) = FluentSlot{}
+		m.Slots[e.Slot] = FluentSlot{}
 		return nil
 	}
-	return fmt.Errorf("unknown %s edge %s", m.schema().Type, name)
+	return fmt.Errorf("unknown %s edge %s", m.Schema.Type, name)
 }
 
-func (m *FluentMutation[P, S, SP]) EdgeCleared(name string) bool {
+func (m FluentMutation) EdgeCleared(name string) bool {
 	e, ok := m.edge(name)
-	return ok && FluentMutationSlot(m, e.Slot).cleared
+	return ok && m.Slots[e.Slot].cleared
 }
 
-func (m *FluentMutation[P, S, SP]) edgeNames(include func(*FluentSlot) bool) []string {
-	names := make([]string, 0, len(m.schema().Edges))
-	for _, e := range m.schema().Edges {
-		if include(FluentMutationSlot(m, e.Slot)) {
+func (m FluentMutation) edgeNames(include func(*FluentSlot) bool) []string {
+	names := make([]string, 0, len(m.Schema.Edges))
+	for _, e := range m.Schema.Edges {
+		if include(&m.Slots[e.Slot]) {
 			names = append(names, e.Name)
 		}
 	}
 	return names
 }
 
-func (m *FluentMutation[P, S, SP]) AddedEdges() []string {
+func (m FluentMutation) AddedEdges() []string {
 	return m.edgeNames(func(s *FluentSlot) bool { return s.present || s.ids != nil })
 }
 
-func (m *FluentMutation[P, S, SP]) RemovedEdges() []string {
+func (m FluentMutation) RemovedEdges() []string {
 	return m.edgeNames(func(s *FluentSlot) bool { return s.removed != nil })
 }
 
-func (m *FluentMutation[P, S, SP]) ClearedEdges() []string {
+func (m FluentMutation) ClearedEdges() []string {
 	return m.edgeNames(func(s *FluentSlot) bool { return s.cleared })
 }
 
-func (m *FluentMutation[P, S, SP]) AddedIDs(name string) []ent.Value {
+func (m FluentMutation) AddedIDs(name string) []ent.Value {
 	if e, ok := m.edge(name); ok {
-		s := FluentMutationSlot(m, e.Slot)
+		s := &m.Slots[e.Slot]
 		if !e.Unique {
 			return values(s.ids)
 		}
@@ -373,9 +338,9 @@ func (m *FluentMutation[P, S, SP]) AddedIDs(name string) []ent.Value {
 	return nil
 }
 
-func (m *FluentMutation[P, S, SP]) RemovedIDs(name string) []ent.Value {
+func (m FluentMutation) RemovedIDs(name string) []ent.Value {
 	if e, ok := m.edge(name); ok && !e.Unique {
-		return values(FluentMutationSlot(m, e.Slot).removed)
+		return values(m.Slots[e.Slot].removed)
 	}
 	return nil
 }

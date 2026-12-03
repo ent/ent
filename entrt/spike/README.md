@@ -413,7 +413,7 @@ Set `gen.Config.GenericBuilders` to `true` in `entc.Generate` to select the shar
 err := entc.Generate("./ent/schema", &gen.Config{GenericBuilders: true})
 ```
 
-The generated API is unchanged. For example, the same caller can run `client.User.Query().Where(user.AgeEQ(30)).WithCars().All(ctx)` with either output. The query templates emit concrete builders, named methods, typed predicates, and eager loaders from the same schema graph. [`entrt/fluent_query.go`](../fluent_query.go) assembles the common SQL query spec from `ent.QueryContext` and runs query preparation and interceptors. Only the result boundary in `All` and `Count` is generic. Writes, SQL execution, and migration generation still use the stock paths. This prototype does not move eager loaders or write builders into the runtime.
+The generated API is unchanged. For example, the same caller can run `client.User.Query().Where(user.AgeEQ(30)).WithCars().All(ctx)` with either output. The query templates emit concrete builders, named methods, typed predicates, and eager loaders from the same schema graph. [`entrt/fluent_query.go`](../fluent_query.go) assembles the common SQL query spec from `ent.QueryContext` and runs query preparation and interceptors. The shared create path delegates SQL execution but keeps a concrete hook slice on each builder. The mutation runtime uses a non-generic view of the generated mutation's inline slots, so a shallow copy still has its own scalar slots. Updates, deletes, upserts, eager loaders, and migrations still use the stock paths.
 
 The [query runtime example](../../examples/queryruntime/ent) uses all eight SQL and schema features in its [generator configuration](../../examples/queryruntime/ent/entc.go). Its [task schema](../../examples/queryruntime/ent/schema/task.go) has a hook, a privacy policy, UUIDs, an enum, a JSON field, and an explicit edge field. Compare its [query builder](../../examples/queryruntime/ent/task_query.go) with its [create and upsert builders](../../examples/queryruntime/ent/task_create.go) to see which paths use the runtime. From `examples/`, regenerate it with `go generate ./queryruntime/ent`.
 
@@ -424,6 +424,8 @@ GOTOOLCHAIN=local GOMAXPROCS=8 bash entrt/spike/tools/benchfluent.sh
 ```
 
 The benchmark generates two outputs from the same 100-schema input. It times a prebuilt generator in fresh output directories, without a source rewrite. It then measures the root package, a single caller containing 100 functions, 100 separate calling packages after a root export change, and one edited single-function caller with the root cached. It checks the compiler trace to confirm which packages rebuilt. The root export size is the size of the archive's `__.PKGDEF` member, not the size of the whole archive.
+
+The blank importer must emit zero text symbols and an object no larger than stock. The full archive is also reported because export metadata can grow when the opt-in code adds an import. The single-schema fluent caller checks the full archive against stock: unlike a blank import, it can expose generic method instantiation triggered by using the generated API.
 
 ### Inlining control for the legacy fluent shells
 

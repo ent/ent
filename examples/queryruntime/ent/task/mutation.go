@@ -3,17 +3,14 @@
 package task
 
 import (
+	"context"
+
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/entrt"
 	"entgo.io/ent/examples/queryruntime/ent/predicate"
 	"github.com/google/uuid"
 )
-
-type mutationStorage [4]entrt.FluentSlot
-type mutationBase = entrt.FluentMutation[predicate.Task, mutationStorage, *mutationStorage]
-
-func (*mutationStorage) MutationSchema() *entrt.FluentMutationSchema { return &mutationSchema }
-func (s *mutationStorage) MutationSlots() []entrt.FluentSlot         { return s[:] }
 
 var mutationSchema = entrt.FluentMutationSchema{
 	Type: "Task", CompositeID: false,
@@ -29,14 +26,61 @@ var mutationSchema = entrt.FluentMutationSchema{
 }
 
 // Mutation represents an operation that mutates the Task nodes in the graph.
-type Mutation struct{ mutationBase }
+type Mutation struct {
+	op         ent.Op
+	typ        string
+	slots      [4]entrt.FluentSlot
+	cleared    map[string]struct{}
+	predicates []predicate.Task
+}
 
 // NewMutation creates a new Mutation for the Task entity.
 func NewMutation(op ent.Op) *Mutation {
-	return &Mutation{entrt.NewFluentMutation[predicate.Task, mutationStorage](op)}
+	return &Mutation{op: op, typ: mutationSchema.Type, cleared: make(map[string]struct{})}
 }
 
-func (m *Mutation) slot(i int) *entrt.FluentSlot { return entrt.FluentMutationSlot(&m.mutationBase, i) }
+func (m *Mutation) slot(i int) *entrt.FluentSlot { return &m.slots[i] }
+func (m *Mutation) state() entrt.FluentMutation {
+	return entrt.FluentMutation{Schema: &mutationSchema, Slots: m.slots[:], Cleared: m.cleared}
+}
+
+func (m *Mutation) Op() ent.Op                   { return m.op }
+func (m *Mutation) SetOp(op ent.Op)              { m.op = op }
+func (m *Mutation) Type() string                 { return m.typ }
+func (m *Mutation) Predicates() []predicate.Task { return m.predicates }
+func (m *Mutation) Where(ps ...predicate.Task)   { m.predicates = append(m.predicates, ps...) }
+func (m *Mutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.Task, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+func (m *Mutation) Fields() []string                         { return m.state().Fields() }
+func (m *Mutation) AddedFields() []string                    { return m.state().AddedFields() }
+func (m *Mutation) ClearedFields() []string                  { return m.state().ClearedFields() }
+func (m *Mutation) AddedEdges() []string                     { return m.state().AddedEdges() }
+func (m *Mutation) RemovedEdges() []string                   { return m.state().RemovedEdges() }
+func (m *Mutation) ClearedEdges() []string                   { return m.state().ClearedEdges() }
+func (m *Mutation) Field(name string) (ent.Value, bool)      { return m.state().Field(name) }
+func (m *Mutation) AddedField(name string) (ent.Value, bool) { return m.state().AddedField(name) }
+func (m *Mutation) SetField(name string, value ent.Value) error {
+	return m.state().SetField(name, value)
+}
+func (m *Mutation) AddField(name string, value ent.Value) error {
+	return m.state().AddField(name, value)
+}
+func (m *Mutation) FieldCleared(name string) bool      { return m.state().FieldCleared(name) }
+func (m *Mutation) EdgeCleared(name string) bool       { return m.state().EdgeCleared(name) }
+func (m *Mutation) ClearField(name string) error       { return m.state().ClearField(name) }
+func (m *Mutation) ResetField(name string) error       { return m.state().ResetField(name) }
+func (m *Mutation) ClearEdge(name string) error        { return m.state().ClearEdge(name) }
+func (m *Mutation) ResetEdge(name string) error        { return m.state().ResetEdge(name) }
+func (m *Mutation) AddedIDs(name string) []ent.Value   { return m.state().AddedIDs(name) }
+func (m *Mutation) RemovedIDs(name string) []ent.Value { return m.state().RemovedIDs(name) }
+func (m *Mutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	return m.state().OldField(ctx, name)
+}
 
 // SetTitle sets the "title" field.
 func (m *Mutation) SetTitle(v string) { entrt.FluentSet(m.slot(0), v) }
@@ -88,7 +132,7 @@ func (m *Mutation) ProjectIDs() []uuid.UUID {
 }
 
 // ClearProject clears the "project" edge.
-func (m *Mutation) ClearProject() { entrt.FluentClearEdge(&m.mutationBase, mutationSchema.Edges[0]) }
+func (m *Mutation) ClearProject() { m.state().ClearEdgeSlot(mutationSchema.Edges[0]) }
 
 // ProjectCleared reports whether "project" was cleared.
 func (m *Mutation) ProjectCleared() bool { return m.EdgeCleared(EdgeProject) }

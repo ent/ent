@@ -36,9 +36,39 @@ for run in 1 2 3; do
 done
 python3 "$tools/loc.py" "${variants[0]}/ent" "${variants[1]}/ent"
 
+stock_import_object_bytes=0
+for variant in "${variants[@]}"; do
+	mkdir -p "$variant/importer"
+	printf 'package importer\nimport _ "entgo.io/ent/examples/%s/ent"\n' "$variant" > "$variant/importer/import.go"
+	archive=$(go list -export -f '{{.Export}}' "./$variant/importer")
+	bytes=$(stat -c %s "$archive")
+	object_bytes=$(go tool pack p "$archive" _go_.o | wc -c)
+	go tool nm -size "$archive" > "$work/$variant-importer.nm"
+	text=$(awk '$3 ~ /^[Tt]$/ { n++ } END { print n+0 }' "$work/$variant-importer.nm")
+	printf '%s blank importer: %s archive bytes, %s object bytes, %s text symbols\n' "$variant" "$bytes" "$object_bytes" "$text"
+	if [[ $variant == bench_direct_stock ]]; then
+		stock_import_object_bytes=$object_bytes
+	fi
+	# Export metadata lists transitive imports, including the opt-in runtime.
+	# Compare objects so those dependency names do not count as emitted code.
+	[[ $text == 0 && $object_bytes -le $stock_import_object_bytes ]]
+done
+
+stock_caller_bytes=0
 for variant in "${variants[@]}"; do
 	python3 "$tools/gencaller.py" "$variant" 100 --split
 	gofmt -w "$variant/caller" "$variant/callers" "$variant/link"
+	# A blank import does not force method instantiation. One fluent caller
+	# catches accidental instantiation for all 100 schemas without linking.
+	archive=$(go list -export -f '{{.Export}}' "./$variant/callers/t000")
+	bytes=$(stat -c %s "$archive")
+	go tool nm -size "$archive" > "$work/$variant-single-caller.nm"
+	text=$(awk '$3 ~ /^[Tt]$/ { n++ } END { print n+0 }' "$work/$variant-single-caller.nm")
+	printf '%s single-schema caller: %s archive bytes, %s text symbols\n' "$variant" "$bytes" "$text"
+	if [[ $variant == bench_direct_stock ]]; then
+		stock_caller_bytes=$bytes
+	fi
+	[[ $bytes -le $stock_caller_bytes ]]
 	for pkg in ent caller; do
 		NM_OUTPUT="$work/$variant-$pkg.nm" bash "$tools/bench1.sh" "$variant" "$pkg"
 	done

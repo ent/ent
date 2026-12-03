@@ -8,14 +8,8 @@ import (
 	"testing"
 
 	"entgo.io/ent"
-	"entgo.io/ent/dialect/sql"
 	"github.com/stretchr/testify/require"
 )
-
-type testMutationSlots [3]FluentSlot
-
-func (s *testMutationSlots) MutationSlots() []FluentSlot         { return s[:] }
-func (*testMutationSlots) MutationSchema() *FluentMutationSchema { return &testMutationSchema }
 
 var testMutationSchema = FluentMutationSchema{
 	Type: "Test",
@@ -27,21 +21,24 @@ var testMutationSchema = FluentMutationSchema{
 }
 
 func TestFluentMutationCopyAndClear(t *testing.T) {
-	m := NewFluentMutation[func(*sql.Selector), testMutationSlots](ent.OpUpdateOne)
+	var slots [3]FluentSlot
+	m := FluentMutation{Schema: &testMutationSchema, Slots: slots[:], Cleared: make(map[string]struct{})}
 	require.NoError(t, m.ClearField("count"))
 	require.NoError(t, m.SetField("count", uint64(8)))
 	require.Equal(t, []string{"count"}, m.ClearedFields())
 	require.Error(t, m.AddField("count", uint64(4)))
 	require.NoError(t, m.AddField("count", int64(-3)))
-	FluentSet[any](FluentMutationSlot(&m, 1), nil)
+	FluentSet[any](&slots[1], nil)
 	v, ok := m.Field("data")
 	require.True(t, ok)
 	require.Nil(t, v)
 	require.NotNil(t, m.AddedIDs("peers"))
 	require.Nil(t, m.AddedIDs("missing"))
-	FluentEdgeAdd(FluentMutationSlot(&m, 2), 7)
+	FluentEdgeAdd(&slots[2], 7)
 
+	copySlots := slots
 	copy := m
+	copy.Slots = copySlots[:]
 	require.NoError(t, copy.AddField("count", int64(2)))
 	v, ok = m.AddedField("count")
 	require.True(t, ok)
@@ -50,6 +47,6 @@ func TestFluentMutationCopyAndClear(t *testing.T) {
 	v, ok = m.Field("count")
 	require.True(t, ok)
 	require.Equal(t, uint64(8), v, "replacing a field on a shallow copy does not replace the original")
-	FluentEdgeAdd(FluentMutationSlot(&copy, 2), 13)
+	FluentEdgeAdd(&copySlots[2], 13)
 	require.ElementsMatch(t, []ent.Value{7, 13}, m.AddedIDs("peers"))
 }
