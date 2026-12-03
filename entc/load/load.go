@@ -71,13 +71,19 @@ func (c *Config) Load() (*SchemaSpec, error) {
 	if len(c.Names) == 0 {
 		return nil, fmt.Errorf("entc/load: no schema found in: %s", c.Path)
 	}
+	registrar, err := methodRegistrar(c.BuildFlags)
+	if err != nil {
+		return nil, fmt.Errorf("entc/load: locate method recorder: %w", err)
+	}
 	var b bytes.Buffer
 	err = buildTmpl.ExecuteTemplate(&b, "main", struct {
 		*Config
-		Package string
+		Package   string
+		Registrar string
 	}{
-		Config:  c,
-		Package: spec.PkgPath,
+		Config:    c,
+		Package:   spec.PkgPath,
+		Registrar: registrar,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("entc/load: execute template: %w", err)
@@ -94,9 +100,9 @@ func (c *Config) Load() (*SchemaSpec, error) {
 		return nil, fmt.Errorf("entc/load: write file %s: %w", target, err)
 	}
 	defer os.RemoveAll(".entc")
-	out, err := gorun(target, c.BuildFlags)
+	out, err := gocmd("run", target, c.BuildFlags, registrar != "")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("entc/load: %w", err)
 	}
 	for _, line := range strings.Split(out, "\n") {
 		schema, err := UnmarshalSchema([]byte(line))
@@ -326,28 +332,28 @@ func filename(pkg string) string {
 	return fmt.Sprintf("entc_%s_%d", name, time.Now().Unix())
 }
 
-// run 'go run' command and return its output.
-func gorun(target string, buildFlags []string) (string, error) {
-	s, err := gocmd("run", target, buildFlags)
-	if err != nil {
-		return "", fmt.Errorf("entc/load: %s", err)
-	}
-	return s, nil
+// methodRegistrar finds the recorder in the schema's build context, not in the
+// generator's. Older versions of field record methods without a registrar.
+func methodRegistrar(buildFlags []string) (string, error) {
+	const path = "entgo.io/ent/entc/load/legacymethods"
+	flags := slices.Concat(buildFlags, []string{"-find", "-e", "-f", "{{if .Dir}}{{.ImportPath}}{{end}}"})
+	out, err := gocmd("list", path, flags, false)
+	return strings.TrimSpace(out), err
 }
 
 // golist checks if 'go list' can be executed on the given target.
 func golist(target string, buildFlags []string) error {
-	_, err := gocmd("list", target, buildFlags)
+	_, err := gocmd("list", target, buildFlags, false)
 	return err
 }
 
 // goCmd runs a go command and returns its output.
-func gocmd(command, target string, buildFlags []string) (string, error) {
+func gocmd(command, target string, buildFlags []string, recordMethods bool) (string, error) {
 	args := []string{command}
 	args = append(args, buildFlags...)
 	args = append(args, target)
 	cmd := exec.Command("go", args...)
-	if command == "run" {
+	if recordMethods {
 		cmd.Env = append(cmd.Environ(), schematype.LoaderEnv+"=1")
 	}
 	stderr := bytes.NewBuffer(nil)
