@@ -1,23 +1,20 @@
 # Generic runtime spike
 
-This branch is a spike. It compares three ways to move builder bodies into a shared runtime: one-line shells, fluent generic builders and non-fluent generic functions. It is evidence for a plan, not a change to merge.
+This branch compares four ways to move builder bodies into a shared runtime: one-line shells, fluent generic builders, non-fluent generic functions, and direct generation of a shared SQL query path behind the stock fluent API. It is evidence for a plan, not a change to merge.
 
-The shell variant keeps the exported API of the generated packages. `examples/start/start.go` is unchanged and prints the same output.
+The legacy shell variant keeps the exported API of the generated packages. The getting-started example uses the stock templates by default. The benchmark still generates the legacy shells under `examples/bench_spike/`.
 
-## What to read
+## Legacy fluent shells
 
 | Path | Content |
 | --- | --- |
-| `examples/start/ent/` | The generated code of the getting-started example, replaced by shells. Compare it with `master` to see the before and after. |
-| `examples/start/ent/schema.go` | One descriptor per schema type and the edge bindings. |
-| `examples/start/ent/user_query.go`, `user_create.go`, `user_update.go` | The shells that remain for one type. |
-| `examples/start/ent/user/mutation.go` | Typed mutation accessors over field handles. |
+| [`examples/start/ent/` at `b1f4da6d2`](https://github.com/ivanvanderbyl/ent/tree/b1f4da6d27827382f6399b95f29704492ebd2864/examples/start/ent) | The historical shell output for the getting-started schema. `schema.go` binds descriptors, builder files contain the fluent shells, and `user/mutation.go` contains typed mutation accessors. |
 | `entrt/` | The runtime. `node.go` holds descriptors and decoding, `query.go` queries and eager loading, `builder.go` create, update and delete, `mutation.go` mutation state. |
-| `examples/start/check/` | A test of the paths that `start.go` does not cover: eager loading, hooks, interceptors, transactions, old values. |
+| `examples/start/check/` | A test of paths that `start.go` does not cover: eager loading, hooks, interceptors, transactions, and old values. |
 
-## What is not real yet
+### Limits of the legacy shells
 
-- **The shells are not produced by entc.** `tools/genshells.py` writes them from a field and edge list in the script. It stands in for templates. `go generate ./...` in `examples` overwrites `examples/start/ent` with the code the current templates produce, so the `generate` CI job reports a diff if it runs on this branch.
+- **The legacy shells are not produced by entc.** `tools/genshells.py` uses a hard-coded copy of the getting-started schema. `tools/gen2.py` uses a hard-coded copy of the synthetic benchmark schema.
 - **The runtime is SQL only** and covers the features that `examples/start` and the benchmark schema use. There is no Gremlin, upsert, privacy, entql, edge schema, or custom ID type.
 - **Two behaviours differ from `master`** and must not survive into a real implementation. Some error texts of the name-based mutation methods and of `OldX` changed. `withHooks` no longer copies the mutation that the hook chain returns into the builder.
 - **The runtime is not optimised.** On in-memory SQLite it is 10% to 30% slower than the generated code.
@@ -407,6 +404,38 @@ export GOTOOLCHAIN=local GOMAXPROCS=8
 ../entrt/spike/tools/benchruntime.sh /path/to/results
 python3 ../entrt/spike/tools/runtimeprofile.py /path/to/results
 ```
+
+## Direct generation behind the fluent API
+
+Set `gen.Config.GenericBuilders` to `true` in `entc.Generate` to select the shared SQL query path. The zero value keeps stock generation. The setting has no effect on non-SQL generation.
+
+```go
+err := entc.Generate("./ent/schema", &gen.Config{GenericBuilders: true})
+```
+
+The generated API is unchanged. For example, the same caller can run `client.User.Query().Where(user.AgeEQ(30)).WithCars().All(ctx)` with either output. The query templates emit concrete builders, named methods, typed predicates, and eager loaders from the same schema graph. [`entrt/fluent_query.go`](../fluent_query.go) assembles the common SQL query spec from `ent.QueryContext` and runs query preparation and interceptors. Only the result boundary in `All` and `Count` is generic. Writes, SQL execution, and migration generation still use the stock paths. This prototype does not move eager loaders or write builders into the runtime.
+
+The [query runtime example](../../examples/queryruntime/ent) uses all eight SQL and schema features in its [generator configuration](../../examples/queryruntime/ent/entc.go). Its [task schema](../../examples/queryruntime/ent/schema/task.go) has a hook, a privacy policy, UUIDs, an enum, a JSON field, and an explicit edge field. Compare its [query builder](../../examples/queryruntime/ent/task_query.go) with its [create and upsert builders](../../examples/queryruntime/ent/task_create.go) to see which paths use the runtime. From `examples/`, regenerate it with `go generate ./queryruntime/ent`.
+
+Run the matched benchmark with Go 1.27.4 on eight cores:
+
+```sh
+GOTOOLCHAIN=local GOMAXPROCS=8 bash entrt/spike/tools/benchfluent.sh
+```
+
+The benchmark generates two outputs from the same 100-schema input. It times a prebuilt generator in fresh output directories, without a source rewrite. It then measures the root package, a single caller containing 100 functions, 100 separate calling packages after a root export change, and one edited single-function caller with the root cached. It checks the compiler trace to confirm which packages rebuilt. The root export size is the size of the archive's `__.PKGDEF` member, not the size of the whole archive.
+
+### Inlining control for the legacy fluent shells
+
+The legacy shell benchmark and this direct query path use different implementations. For the legacy comparison, rerun `bench1.sh <variant> caller` with `GOFLAGS=-gcflags=entgo.io/ent/examples/<variant>/caller=-l`. To disable inlining in all Ent packages, including the caller, use `GOFLAGS=-gcflags=entgo.io/ent/...=-l`.
+
+| Inlining | Stock caller wall | Shell caller wall | Stock text symbols | Shell text symbols |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 3.28 s | 3.89 s | 8,866 | 7,378 |
+| Disabled in caller | 0.68 s | 2.67 s | 166 | 6,624 |
+| Disabled across Ent and caller | 0.73 s | 2.78 s | 166 | 6,624 |
+
+Wall times are medians of three. Stock loses most of its caller symbols when inlining is disabled. Most legacy shell symbols remain even when all Ent packages are built with inlining disabled, so inlining is not required for the legacy shell caller to emit them.
 
 ## Reproduce
 
