@@ -202,6 +202,10 @@ func ({{ $receiver }} *{{ $builder }}) createSpec() (*{{ $.Name }}, *sqlgraph.Cr
 	{{- end }}
 	{{- range $f := $.MutationFields }}
 		{{- if $f.IsBlobNoColumn }}{{ continue }}{{ end }}
+		{{- if and $.Config.GenericBuilders (not $f.HasValueScanner) }}
+			entCreateRuntime.SQLCreate{{ if $f.NillableValue }}Nillable{{ end }}Field(_spec, {{ $.Package }}.{{ $f.Constant }}, field.{{ $f.Type.ConstName }}, &_node.{{ $f.StructField }}, {{ $mutation }}.{{ $f.MutationGet }})
+			{{- continue }}
+		{{- end }}
 		if value, ok := {{ $mutation }}.{{ $f.MutationGet }}(); ok {
 			{{- if $f.HasValueScanner }}
 				vv, err := {{ $f.ValueFunc }}(value)
@@ -217,7 +221,7 @@ func ({{ $receiver }} *{{ $builder }}) createSpec() (*{{ $.Name }}, *sqlgraph.Cr
 	{{- end }}
 	{{- range $e := $.EdgesWithID }}
 		if nodes := {{ $mutation }}.{{ $e.StructField }}IDs(); len(nodes) > 0 {
-			{{- with extend $ "Edge" $e "Nodes" true "Zero" "nil" }}
+			{{- with extend $ "Edge" $e "Nodes" true "Zero" "nil" "SharedCreate" $.Config.GenericBuilders }}
 				{{ template "dialect/sql/defedge" . }}{{/* defined in sql/update.tmpl */}}
 			{{- end }}
 			{{- if $e.OwnFK }}

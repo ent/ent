@@ -148,21 +148,9 @@ func (_c *ProjectCreate) createSpec() (*Project, *sqlgraph.CreateSpec) {
 		_node.ID = id
 		_spec.ID.Value = &id
 	}
-	if value, ok := _c.mutation.Name(); ok {
-		_spec.SetField(project.FieldName, field.TypeString, value)
-		_node.Name = value
-	}
+	entCreateRuntime.SQLCreateField(_spec, project.FieldName, field.TypeString, &_node.Name, _c.mutation.Name)
 	if nodes := _c.mutation.TasksIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.O2M,
-			Inverse: false,
-			Table:   project.TasksTable,
-			Columns: []string{project.TasksColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(task.FieldID, field.TypeUUID),
-			},
-		}
+		edge := entCreateRuntime.SQLCreateEdgeSpec(sqlgraph.O2M, false, false, project.TasksTable, []string{project.TasksColumn}, task.FieldID, field.TypeUUID)
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}

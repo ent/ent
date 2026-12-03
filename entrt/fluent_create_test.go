@@ -11,8 +11,22 @@ import (
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/schema/field"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSQLCreateNillableFieldPresence(t *testing.T) {
+	type rank int
+	spec := sqlgraph.NewCreateSpec("tasks", nil)
+	var dst *rank
+	SQLCreateNillableField(spec, "rank_value", field.TypeInt, &dst, func() (rank, bool) { return 0, false })
+	require.Nil(t, dst)
+	require.Empty(t, spec.Fields)
+	SQLCreateNillableField(spec, "rank_value", field.TypeInt, &dst, func() (rank, bool) { return 0, true })
+	require.NotNil(t, dst)
+	require.Equal(t, rank(0), *dst)
+	require.Equal(t, []*sqlgraph.FieldSpec{{Column: "rank_value", Type: field.TypeInt, Value: rank(0)}}, spec.Fields)
+}
 
 func TestSQLCreateBulkHookOrder(t *testing.T) {
 	type key struct{}

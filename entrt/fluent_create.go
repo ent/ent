@@ -10,7 +10,33 @@ import (
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/schema/field"
 )
+
+// SQLCreateField adds a present mutation field to the insert and the new node.
+func SQLCreateField[V any](spec *sqlgraph.CreateSpec, column string, kind field.Type, dst *V, get func() (V, bool)) {
+	if value, ok := get(); ok {
+		spec.SetField(column, kind, value)
+		*dst = value
+	}
+}
+
+// SQLCreateNillableField sets a pointer on the node but inserts the field value.
+func SQLCreateNillableField[V any](spec *sqlgraph.CreateSpec, column string, kind field.Type, dst **V, get func() (V, bool)) {
+	if value, ok := get(); ok {
+		spec.SetField(column, kind, value)
+		*dst = &value
+	}
+}
+
+// SQLCreateEdgeSpec constructs the edge metadata before schema-specific options
+// and target IDs are applied.
+func SQLCreateEdgeSpec(rel sqlgraph.Rel, inverse, bidi bool, table string, columns []string, idColumn string, idKind field.Type) *sqlgraph.EdgeSpec {
+	return &sqlgraph.EdgeSpec{
+		Rel: rel, Inverse: inverse, Bidi: bidi, Table: table, Columns: columns,
+		Target: &sqlgraph.EdgeTarget{IDSpec: sqlgraph.NewFieldSpec(idColumn, idKind)},
+	}
+}
 
 // SQLCreateBulk runs a batch of concrete Ent builders through their hooks.
 // Each row enters with the original context; the last row's hooks supply the
