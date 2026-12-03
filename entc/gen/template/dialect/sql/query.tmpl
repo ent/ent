@@ -384,6 +384,10 @@ func ({{ $receiver }} *{{ $builder }}) sqlCount(ctx context.Context) (int, error
 }
 
 func ({{ $receiver }} *{{ $builder }}) querySpec() *sqlgraph.QuerySpec {
+	{{- if $.Config.GenericBuilders }}
+	_spec := entQueryRuntime.SQLQuerySpec({{ $receiver }}.ctx, {{ $receiver }}.sql, {{ $receiver }}.path != nil,
+		{{ $.Package }}.Table, {{ $.Package }}.Columns, {{ if $.HasOneFieldID }}sqlgraph.NewFieldSpec({{ $.Package }}.{{ $.ID.Constant }}, field.{{ $.ID.Type.ConstName }}){{ else }}nil{{ end }})
+	{{- else }}
 	_spec := sqlgraph.NewQuerySpec({{ $.Package }}.Table, {{ $.Package }}.Columns, {{ if $.HasOneFieldID }}sqlgraph.NewFieldSpec({{ $.Package }}.{{ $.ID.Constant }}, field.{{ $.ID.Type.ConstName }}){{ else }}nil{{ end }})
 	{{- /* Setup any intermediate queries if exist (traversal path). */}}
 	_spec.From = {{ $receiver }}.sql
@@ -406,6 +410,12 @@ func ({{ $receiver }} *{{ $builder }}) querySpec() *sqlgraph.QuerySpec {
 				_spec.Node.Columns = append(_spec.Node.Columns, fields[i])
 			}
 		{{- end }}
+	{{- end }}
+	{{- $hasEdgeField := false }}
+	{{- range $.FKEdges }}{{ if .Field }}{{ $hasEdgeField = true }}{{ end }}{{ end }}
+	{{- if and $.Config.GenericBuilders $hasEdgeField }}
+		if len({{ $receiver }}.ctx.Fields) > 0 {
+	{{- end }}
 		{{- /* In case of custom field selection, ensure edge-fields are loaded in case their edges were loaded. */}}
 		{{- range $.FKEdges }}
 			{{- $f := .Field }}
@@ -416,7 +426,9 @@ func ({{ $receiver }} *{{ $builder }}) querySpec() *sqlgraph.QuerySpec {
 				_spec.Node.AddColumnOnce({{ $.Package }}.{{ $f.Constant }})
 			}
 		{{- end }}
+	{{- if or (not $.Config.GenericBuilders) $hasEdgeField }}
 	}
+	{{- end }}
 	if ps := {{ $receiver }}.predicates; len(ps) > 0 {
 		_spec.Predicate = func(selector *sql.Selector) {
 			for i := range ps {
@@ -424,12 +436,14 @@ func ({{ $receiver }} *{{ $builder }}) querySpec() *sqlgraph.QuerySpec {
 			}
 		}
 	}
+	{{- if not $.Config.GenericBuilders }}
 	if limit := {{ $receiver }}.ctx.Limit; limit != nil {
 		_spec.Limit = *limit
 	}
 	if offset := {{ $receiver }}.ctx.Offset; offset != nil {
 		_spec.Offset = *offset
 	}
+	{{- end }}
 	if ps := {{ $receiver }}.order; len(ps) > 0 {
 		_spec.Order = func(selector *sql.Selector) {
 			for i := range ps {

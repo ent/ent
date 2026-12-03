@@ -9,11 +9,16 @@ in the LICENSE file in the root directory of this source tree.
 {{ define "create" }}
 {{ $pkg := base $.Config.Package }}
 {{ $runtimeRequired := or $.NumHooks $.NumPolicy }}
+{{ $shared := and $.Config.GenericBuilders (eq $.Storage.Name "sql") }}
 
 {{ template "header" $ }}
 
 {{ with extend $ "Imports" $.SiblingImports }}
 	{{ template "import" . }}
+{{ end }}
+
+{{ if $shared }}
+import entCreateRuntime "entgo.io/ent/entrt"
 {{ end }}
 
 {{ $builder := $.CreateName }}
@@ -31,6 +36,12 @@ type {{ $builder }} struct {
 		{{- xtemplate $tmpl . }}
 	{{- end }}
 }
+
+{{ if $shared }}
+func new{{ $builder }}(c config, mutation *{{ $.MutationName }}, hooks []Hook) *{{ $builder }} {
+	return &{{ $builder }}{config: c, mutation: mutation, hooks: hooks}
+}
+{{ end }}
 
 {{ with extend $ "Receiver" $receiver "Builder" $builder }}
 	{{ template "setter" . }}

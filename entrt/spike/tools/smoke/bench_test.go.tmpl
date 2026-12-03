@@ -1,0 +1,73 @@
+package smoke
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"entgo.io/ent/examples/bench_spike/ent"
+	_ "github.com/mattn/go-sqlite3"
+)
+
+func setup(b *testing.B, rows int) *ent.Client {
+	ctx := context.Background()
+	client, err := ent.Open("sqlite3", fmt.Sprintf("file:%s%d?mode=memory&cache=shared&_fk=1", b.Name(), rows))
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := client.Schema.Create(ctx); err != nil {
+		b.Fatal(err)
+	}
+	p := client.T000.Create().SetAge(1).SetScore(1.5).SetActive(true).SetCreatedAt(time.Unix(1, 0)).SetCity("a").SetZip("z").SetRank(1).SaveX(ctx)
+	builders := make([]*ent.T001Create, rows)
+	for i := range builders {
+		builders[i] = client.T001.Create().SetName(fmt.Sprint("kid", i)).SetAge(i).SetScore(2).SetActive(true).SetCreatedAt(time.Unix(1, 0)).SetCity("a").SetZip("z").SetRank(i).SetParent(p)
+	}
+	for i := 0; i < rows; i += 500 {
+		client.T001.CreateBulk(builders[i:min(i+500, rows)]...).ExecX(ctx)
+	}
+	return client
+}
+
+// Scan-heavy: 5000 rows of 9 columns per iteration.
+func BenchmarkQueryAll(b *testing.B) {
+	client := setup(b, 5000)
+	defer client.Close()
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if n := len(client.T001.Query().AllX(ctx)); n != 5000 {
+			b.Fatal(n)
+		}
+	}
+}
+
+// Eager-loading: one parent with 5000 children, plus the inverse edge.
+func BenchmarkQueryWithEdges(b *testing.B) {
+	client := setup(b, 5000)
+	defer client.Close()
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		p := client.T000.Query().WithKids(func(q *ent.T001Query) { q.WithParent() }).OnlyX(ctx)
+		if len(p.Edges.Kids) != 5000 {
+			b.Fatal(len(p.Edges.Kids))
+		}
+	}
+}
+
+// Builder-heavy: create and update single rows.
+func BenchmarkCreateUpdate(b *testing.B) {
+	client := setup(b, 1)
+	defer client.Close()
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		n := client.T003.Create().SetAge(i).SetScore(2).SetActive(true).SetCreatedAt(time.Unix(1, 0)).SetCity("a").SetZip("z").SetRank(i).SaveX(ctx)
+		n.Update().AddAge(1).SetCity("b").ExecX(ctx)
+	}
+}
