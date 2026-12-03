@@ -3,3 +3,4 @@ examples/bench_master/
 examples/bench_spike/
 examples/bench_gm/
 examples/bench_fn/
+.amp/portals/*

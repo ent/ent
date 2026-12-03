@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Runs when an Amp orb starts and every time it wakes. Amp waits 10 seconds for
+# it, so it only repairs state and never installs anything.
+set -euo pipefail
+
+# .agents/setup enables Docker for the integration databases. Orbs normally keep
+# it running across a pause; start it again if it is not.
+if ! systemctl is-active --quiet docker; then
+	sudo systemctl start docker
+fi
