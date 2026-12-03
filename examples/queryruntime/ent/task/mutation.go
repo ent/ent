@@ -3,409 +3,95 @@
 package task
 
 import (
-	"context"
-	"fmt"
-
 	"entgo.io/ent"
-	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/entrt"
 	"entgo.io/ent/examples/queryruntime/ent/predicate"
 	"github.com/google/uuid"
 )
 
-// Mutation represents an operation that mutates the Task nodes in the graph.
-type Mutation struct {
-	op             ent.Op
-	typ            string
-	title          *string
-	status         *Status
-	metadata       *map[string]string
-	clearedFields  map[string]struct{}
-	project        *uuid.UUID
-	clearedproject bool
-	predicates     []predicate.Task
+type mutationStorage [4]entrt.FluentSlot
+type mutationBase = entrt.FluentMutation[predicate.Task, mutationStorage, *mutationStorage]
+
+func (*mutationStorage) MutationSchema() *entrt.FluentMutationSchema { return &mutationSchema }
+func (s *mutationStorage) MutationSlots() []entrt.FluentSlot         { return s[:] }
+
+var mutationSchema = entrt.FluentMutationSchema{
+	Type: "Task", CompositeID: false,
+	Fields: []entrt.FluentField{
+		entrt.NewFluentField[string](FieldTitle, 0, false),
+		entrt.NewFluentField[Status](FieldStatus, 1, false),
+		entrt.NewFluentField[map[string]string](FieldMetadata, 2, true),
+		entrt.NewFluentField[uuid.UUID](FieldProjectID, 3, false),
+	},
+	Edges: []entrt.FluentEdge{
+		{Name: EdgeProject, Slot: 3, Unique: true, Field: FieldProjectID},
+	},
 }
+
+// Mutation represents an operation that mutates the Task nodes in the graph.
+type Mutation struct{ mutationBase }
 
 // NewMutation creates a new Mutation for the Task entity.
 func NewMutation(op ent.Op) *Mutation {
-	return &Mutation{
-		op:            op,
-		typ:           "Task",
-		clearedFields: make(map[string]struct{}),
-	}
+	return &Mutation{entrt.NewFluentMutation[predicate.Task, mutationStorage](op)}
 }
 
-// Predicates returns the list of predicates set on the mutation.
-func (m *Mutation) Predicates() []predicate.Task {
-	return m.predicates
-}
+func (m *Mutation) slot(i int) *entrt.FluentSlot { return entrt.FluentMutationSlot(&m.mutationBase, i) }
 
 // SetTitle sets the "title" field.
-func (m *Mutation) SetTitle(s string) {
-	m.title = &s
-}
+func (m *Mutation) SetTitle(v string) { entrt.FluentSet(m.slot(0), v) }
 
 // Title returns the value of the "title" field in the mutation.
-func (m *Mutation) Title() (r string, exists bool) {
-	v := m.title
-	if v == nil {
-		return
-	}
-	return *v, true
-}
+func (m *Mutation) Title() (string, bool) { return entrt.FluentGet[string](m.slot(0)) }
 
 // ResetTitle resets all changes to the "title" field.
-func (m *Mutation) ResetTitle() {
-	m.title = nil
-}
+func (m *Mutation) ResetTitle() { _ = m.ResetField(FieldTitle) }
 
 // SetStatus sets the "status" field.
-func (m *Mutation) SetStatus(t Status) {
-	m.status = &t
-}
+func (m *Mutation) SetStatus(v Status) { entrt.FluentSet(m.slot(1), v) }
 
 // Status returns the value of the "status" field in the mutation.
-func (m *Mutation) Status() (r Status, exists bool) {
-	v := m.status
-	if v == nil {
-		return
-	}
-	return *v, true
-}
+func (m *Mutation) Status() (Status, bool) { return entrt.FluentGet[Status](m.slot(1)) }
 
 // ResetStatus resets all changes to the "status" field.
-func (m *Mutation) ResetStatus() {
-	m.status = nil
-}
+func (m *Mutation) ResetStatus() { _ = m.ResetField(FieldStatus) }
 
 // SetMetadata sets the "metadata" field.
-func (m *Mutation) SetMetadata(value map[string]string) {
-	m.metadata = &value
-}
+func (m *Mutation) SetMetadata(v map[string]string) { entrt.FluentSet(m.slot(2), v) }
 
 // Metadata returns the value of the "metadata" field in the mutation.
-func (m *Mutation) Metadata() (r map[string]string, exists bool) {
-	v := m.metadata
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// ClearMetadata clears the value of the "metadata" field.
-func (m *Mutation) ClearMetadata() {
-	m.metadata = nil
-	m.clearedFields[FieldMetadata] = struct{}{}
-}
-
-// MetadataCleared returns if the "metadata" field was cleared in this mutation.
-func (m *Mutation) MetadataCleared() bool {
-	_, ok := m.clearedFields[FieldMetadata]
-	return ok
+func (m *Mutation) Metadata() (map[string]string, bool) {
+	return entrt.FluentGet[map[string]string](m.slot(2))
 }
 
 // ResetMetadata resets all changes to the "metadata" field.
-func (m *Mutation) ResetMetadata() {
-	m.metadata = nil
-	delete(m.clearedFields, FieldMetadata)
-}
+func (m *Mutation) ResetMetadata() { _ = m.ResetField(FieldMetadata) }
+
+// ClearMetadata clears the "metadata" field.
+func (m *Mutation) ClearMetadata() { _ = m.ClearField(FieldMetadata) }
+
+// MetadataCleared reports whether "metadata" was cleared.
+func (m *Mutation) MetadataCleared() bool { return m.FieldCleared(FieldMetadata) }
 
 // SetProjectID sets the "project_id" field.
-func (m *Mutation) SetProjectID(u uuid.UUID) {
-	m.project = &u
-}
+func (m *Mutation) SetProjectID(v uuid.UUID) { entrt.FluentSet(m.slot(3), v) }
 
 // ProjectID returns the value of the "project_id" field in the mutation.
-func (m *Mutation) ProjectID() (r uuid.UUID, exists bool) {
-	v := m.project
-	if v == nil {
-		return
-	}
-	return *v, true
-}
+func (m *Mutation) ProjectID() (uuid.UUID, bool) { return entrt.FluentGet[uuid.UUID](m.slot(3)) }
 
 // ResetProjectID resets all changes to the "project_id" field.
-func (m *Mutation) ResetProjectID() {
-	m.project = nil
+func (m *Mutation) ResetProjectID() { _ = m.ResetField(FieldProjectID) }
+
+// ProjectIDs returns IDs assigned to the "project" edge.
+func (m *Mutation) ProjectIDs() []uuid.UUID {
+	return entrt.FluentEdgeIDs[uuid.UUID](m.slot(3), true, false)
 }
 
-// ClearProject clears the "project" edge to the Project entity.
-func (m *Mutation) ClearProject() {
-	m.clearedproject = true
-	m.clearedFields[FieldProjectID] = struct{}{}
-}
+// ClearProject clears the "project" edge.
+func (m *Mutation) ClearProject() { entrt.FluentClearEdge(&m.mutationBase, mutationSchema.Edges[0]) }
 
-// ProjectCleared reports if the "project" edge to the Project entity was cleared.
-func (m *Mutation) ProjectCleared() bool {
-	return m.clearedproject
-}
-
-// ProjectIDs returns the "project" edge IDs in the mutation.
-// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
-// ProjectID instead. It exists only for internal usage by the builders.
-func (m *Mutation) ProjectIDs() (ids []uuid.UUID) {
-	if id := m.project; id != nil {
-		ids = append(ids, *id)
-	}
-	return
-}
+// ProjectCleared reports whether "project" was cleared.
+func (m *Mutation) ProjectCleared() bool { return m.EdgeCleared(EdgeProject) }
 
 // ResetProject resets all changes to the "project" edge.
-func (m *Mutation) ResetProject() {
-	m.project = nil
-	m.clearedproject = false
-}
-
-// Where appends a list predicates to the Mutation builder.
-func (m *Mutation) Where(ps ...predicate.Task) {
-	m.predicates = append(m.predicates, ps...)
-}
-
-// WhereP appends storage-level predicates to the Mutation builder. Using this method,
-// users can use type-assertion to append predicates that do not depend on any generated package.
-func (m *Mutation) WhereP(ps ...func(*sql.Selector)) {
-	p := make([]predicate.Task, len(ps))
-	for i := range ps {
-		p[i] = ps[i]
-	}
-	m.Where(p...)
-}
-
-// Op returns the operation name.
-func (m *Mutation) Op() ent.Op {
-	return m.op
-}
-
-// SetOp allows setting the mutation operation.
-func (m *Mutation) SetOp(op ent.Op) {
-	m.op = op
-}
-
-// Type returns the node type of this mutation (Task).
-func (m *Mutation) Type() string {
-	return m.typ
-}
-
-// Fields returns all fields that were changed during this mutation. Note that in
-// order to get all numeric fields that were incremented/decremented, call
-// AddedFields().
-func (m *Mutation) Fields() []string {
-	fields := make([]string, 0, 4)
-	if m.title != nil {
-		fields = append(fields, FieldTitle)
-	}
-	if m.status != nil {
-		fields = append(fields, FieldStatus)
-	}
-	if m.metadata != nil {
-		fields = append(fields, FieldMetadata)
-	}
-	if m.project != nil {
-		fields = append(fields, FieldProjectID)
-	}
-	return fields
-}
-
-// Field returns the value of a field with the given name. The second boolean
-// return value indicates that this field was not set, or was not defined in the
-// schema.
-func (m *Mutation) Field(name string) (ent.Value, bool) {
-	switch name {
-	case FieldTitle:
-		return m.Title()
-	case FieldStatus:
-		return m.Status()
-	case FieldMetadata:
-		return m.Metadata()
-	case FieldProjectID:
-		return m.ProjectID()
-	}
-	return nil, false
-}
-
-// OldField returns the old value of the field from the database. An error is
-// returned if the mutation operation is not UpdateOne, or the query to the
-// database failed.
-func (m *Mutation) OldField(ctx context.Context, name string) (ent.Value, error) {
-	return nil, fmt.Errorf("unknown Task field %s", name)
-}
-
-// SetField sets the value of a field with the given name. It returns an error if
-// the field is not defined in the schema, or if the type mismatched the field
-// type.
-func (m *Mutation) SetField(name string, value ent.Value) error {
-	switch name {
-	case FieldTitle:
-		v, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetTitle(v)
-		return nil
-	case FieldStatus:
-		v, ok := value.(Status)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetStatus(v)
-		return nil
-	case FieldMetadata:
-		v, ok := value.(map[string]string)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetMetadata(v)
-		return nil
-	case FieldProjectID:
-		v, ok := value.(uuid.UUID)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetProjectID(v)
-		return nil
-	}
-	return fmt.Errorf("unknown Task field %s", name)
-}
-
-// AddedFields returns all numeric fields that were incremented/decremented during
-// this mutation.
-func (m *Mutation) AddedFields() []string {
-	return nil
-}
-
-// AddedField returns the numeric value that was incremented/decremented on a field
-// with the given name. The second boolean return value indicates that this field
-// was not set, or was not defined in the schema.
-func (m *Mutation) AddedField(name string) (ent.Value, bool) {
-	return nil, false
-}
-
-// AddField adds the value to the field with the given name. It returns an error if
-// the field is not defined in the schema, or if the type mismatched the field
-// type.
-func (m *Mutation) AddField(name string, value ent.Value) error {
-	switch name {
-	}
-	return fmt.Errorf("unknown Task numeric field %s", name)
-}
-
-// ClearedFields returns all nullable fields that were cleared during this
-// mutation.
-func (m *Mutation) ClearedFields() []string {
-	var fields []string
-	if m.FieldCleared(FieldMetadata) {
-		fields = append(fields, FieldMetadata)
-	}
-	return fields
-}
-
-// FieldCleared returns a boolean indicating if a field with the given name was
-// cleared in this mutation.
-func (m *Mutation) FieldCleared(name string) bool {
-	_, ok := m.clearedFields[name]
-	return ok
-}
-
-// ClearField clears the value of the field with the given name. It returns an
-// error if the field is not defined in the schema.
-func (m *Mutation) ClearField(name string) error {
-	switch name {
-	case FieldMetadata:
-		m.ClearMetadata()
-		return nil
-	}
-	return fmt.Errorf("unknown Task nullable field %s", name)
-}
-
-// ResetField resets all changes in the mutation for the field with the given name.
-// It returns an error if the field is not defined in the schema.
-func (m *Mutation) ResetField(name string) error {
-	switch name {
-	case FieldTitle:
-		m.ResetTitle()
-		return nil
-	case FieldStatus:
-		m.ResetStatus()
-		return nil
-	case FieldMetadata:
-		m.ResetMetadata()
-		return nil
-	case FieldProjectID:
-		m.ResetProjectID()
-		return nil
-	}
-	return fmt.Errorf("unknown Task field %s", name)
-}
-
-// AddedEdges returns all edge names that were set/added in this mutation.
-func (m *Mutation) AddedEdges() []string {
-	edges := make([]string, 0, 1)
-	if m.project != nil {
-		edges = append(edges, EdgeProject)
-	}
-	return edges
-}
-
-// AddedIDs returns all IDs (to other nodes) that were added for the given edge
-// name in this mutation.
-func (m *Mutation) AddedIDs(name string) []ent.Value {
-	switch name {
-	case EdgeProject:
-		if id := m.project; id != nil {
-			return []ent.Value{*id}
-		}
-	}
-	return nil
-}
-
-// RemovedEdges returns all edge names that were removed in this mutation.
-func (m *Mutation) RemovedEdges() []string {
-	edges := make([]string, 0, 1)
-	return edges
-}
-
-// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
-// the given name in this mutation.
-func (m *Mutation) RemovedIDs(name string) []ent.Value {
-	return nil
-}
-
-// ClearedEdges returns all edge names that were cleared in this mutation.
-func (m *Mutation) ClearedEdges() []string {
-	edges := make([]string, 0, 1)
-	if m.clearedproject {
-		edges = append(edges, EdgeProject)
-	}
-	return edges
-}
-
-// EdgeCleared returns a boolean which indicates if the edge with the given name
-// was cleared in this mutation.
-func (m *Mutation) EdgeCleared(name string) bool {
-	switch name {
-	case EdgeProject:
-		return m.clearedproject
-	}
-	return false
-}
-
-// ClearEdge clears the value of the edge with the given name. It returns an error
-// if that edge is not defined in the schema.
-func (m *Mutation) ClearEdge(name string) error {
-	switch name {
-	case EdgeProject:
-		m.ClearProject()
-		return nil
-	}
-	return fmt.Errorf("unknown Task unique edge %s", name)
-}
-
-// ResetEdge resets all changes to the edge with the given name in this mutation.
-// It returns an error if the edge is not defined in the schema.
-func (m *Mutation) ResetEdge(name string) error {
-	switch name {
-	case EdgeProject:
-		m.ResetProject()
-		return nil
-	}
-	return fmt.Errorf("unknown Task edge %s", name)
-}
+func (m *Mutation) ResetProject() { _ = m.ResetEdge(EdgeProject) }
