@@ -55,13 +55,18 @@ import (
 	"context"
 	"log"
 
+	{{- if eq $.Storage.Name "sql" }}
 	"entgo.io/ent"
+	{{- end }}
 	"{{ $.Config.Package }}/migrate"
 	{{ range $n := $.Nodes }}
 		{{ $n.PackageAlias }} "{{ $n.Config.Package }}/{{ $n.PackageDir }}"
 	{{- end }}
 	{{- range $dep := $deps }}
 		{{ $dep.Type.PkgName }} "{{ $dep.Type.PkgPath }}"
+	{{- end }}
+	{{- if ne $.Storage.Name "sql" }}
+	"entgo.io/ent"
 	{{- end }}
 	"entgo.io/ent/dialect"
 	{{- $hasBlobNodes := false }}{{ $blobSupported := hasTemplate (printf "dialect/%s/model/fields" $.Storage) }}{{ if $blobSupported }}{{ range $n := $.Nodes }}{{ if $n.HasBlobFields }}{{ $hasBlobNodes = true }}{{ end }}{{ end }}{{ end }}
