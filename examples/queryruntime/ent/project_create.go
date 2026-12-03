@@ -22,8 +22,12 @@ import (
 type ProjectCreate struct {
 	config
 	mutation *ProjectMutation
-	hooks    []Hook
+	hooks    entCreateRuntime.FluentCreate[*Project, ProjectMutation, *ProjectMutation]
 	conflict []sql.ConflictOption
+}
+
+func newProjectCreate(c config, mutation *ProjectMutation, hooks []Hook) *ProjectCreate {
+	return &ProjectCreate{config: c, mutation: mutation, hooks: entCreateRuntime.FluentCreate[*Project, ProjectMutation, *ProjectMutation]{Hooks: hooks}}
 }
 
 // SetName sets the "name" field.
@@ -69,7 +73,7 @@ func (_c *ProjectCreate) Mutation() *ProjectMutation {
 // Save creates the Project in the database.
 func (_c *ProjectCreate) Save(ctx context.Context) (*Project, error) {
 	_c.defaults()
-	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
+	return _c.hooks.Save(ctx, _c.sqlSave, _c.mutation)
 }
 
 // SaveX calls Save and panics if Save returns an error.
@@ -116,16 +120,16 @@ func (_c *ProjectCreate) check() error {
 }
 
 func (_c *ProjectCreate) sqlSave(ctx context.Context) (*Project, error) {
-	if err := _c.check(); err != nil {
-		return nil, err
-	}
-	_node, _spec := _c.createSpec()
-	if err := sqlgraph.CreateNode(ctx, _c.driver, _spec); err != nil {
-		if sqlgraph.IsConstraintError(err) {
-			err = &ConstraintError{msg: err.Error(), wrap: err}
-		}
-		return nil, err
-	}
+	return entCreateRuntime.SQLCreateNode(ctx, _c.driver, _c.check,
+		func() (*Project, *sqlgraph.CreateSpec, error) {
+			node, spec := _c.createSpec()
+			return node, spec, nil
+		},
+		_c.finishCreate, wrapCreateConstraint,
+	)
+}
+
+func (_c *ProjectCreate) finishCreate(_node *Project, _spec *sqlgraph.CreateSpec) (*Project, error) {
 	if _spec.ID.Value != nil {
 		if id, ok := _spec.ID.Value.(*uuid.UUID); ok {
 			_node.ID = *id
@@ -336,7 +340,7 @@ func (_c *ProjectCreateBulk) Save(ctx context.Context) ([]*Project, error) {
 	return entCreateRuntime.SQLCreateBulk(ctx, _c.builders,
 		func(b *ProjectCreate) []Hook {
 			b.defaults()
-			return b.hooks
+			return b.hooks.Hooks
 		},
 		(*ProjectCreate).Mutation,
 		func(b *ProjectCreate, m *ProjectMutation) (*Project, *sqlgraph.CreateSpec, error) {

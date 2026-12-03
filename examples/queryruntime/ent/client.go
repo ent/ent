@@ -235,7 +235,7 @@ func (c *ProjectClient) Intercept(interceptors ...Interceptor) {
 // Create returns a builder for creating a Project entity.
 func (c *ProjectClient) Create() *ProjectCreate {
 	mutation := newProjectMutation(c.config, OpCreate)
-	return &ProjectCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+	return newProjectCreate(c.config, mutation, c.Hooks())
 }
 
 // CreateBulk returns a builder for creating a bulk of Project entities.
@@ -347,7 +347,7 @@ func (c *ProjectClient) Interceptors() []Interceptor {
 func (c *ProjectClient) mutate(ctx context.Context, m *ProjectMutation) (Value, error) {
 	switch m.Op() {
 	case OpCreate:
-		return (&ProjectCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+		return newProjectCreate(c.config, m, c.Hooks()).Save(ctx)
 	case OpUpdate:
 		return (&ProjectUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
 	case OpUpdateOne:
@@ -384,7 +384,7 @@ func (c *TaskClient) Intercept(interceptors ...Interceptor) {
 // Create returns a builder for creating a Task entity.
 func (c *TaskClient) Create() *TaskCreate {
 	mutation := newTaskMutation(c.config, OpCreate)
-	return &TaskCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+	return newTaskCreate(c.config, mutation, c.Hooks())
 }
 
 // CreateBulk returns a builder for creating a bulk of Task entities.
@@ -497,7 +497,7 @@ func (c *TaskClient) Interceptors() []Interceptor {
 func (c *TaskClient) mutate(ctx context.Context, m *TaskMutation) (Value, error) {
 	switch m.Op() {
 	case OpCreate:
-		return (&TaskCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+		return newTaskCreate(c.config, m, c.Hooks()).Save(ctx)
 	case OpUpdate:
 		return (&TaskUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
 	case OpUpdateOne:

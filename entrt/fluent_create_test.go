@@ -15,6 +15,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFluentCreateReplacesMutationInPlace(t *testing.T) {
+	type mutation struct {
+		ent.Mutation
+		value string
+	}
+	original := &mutation{value: "original"}
+	replacement := &mutation{value: "replacement"}
+	state := FluentCreate[string, mutation, *mutation]{Hooks: []ent.Hook{
+		func(next ent.Mutator) ent.Mutator {
+			return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+				require.Same(t, original, m)
+				return next.Mutate(ctx, replacement)
+			})
+		},
+	}}
+	got, err := state.Save(context.Background(), func(context.Context) (string, error) {
+		return original.value, nil
+	}, original)
+	require.NoError(t, err)
+	require.Equal(t, "replacement", got)
+}
+
 func TestSQLCreateNillableFieldPresence(t *testing.T) {
 	type rank int
 	spec := sqlgraph.NewCreateSpec("tasks", nil)

@@ -22,8 +22,12 @@ import (
 type TaskCreate struct {
 	config
 	mutation *TaskMutation
-	hooks    []Hook
+	hooks    entCreateRuntime.FluentCreate[*Task, TaskMutation, *TaskMutation]
 	conflict []sql.ConflictOption
+}
+
+func newTaskCreate(c config, mutation *TaskMutation, hooks []Hook) *TaskCreate {
+	return &TaskCreate{config: c, mutation: mutation, hooks: entCreateRuntime.FluentCreate[*Task, TaskMutation, *TaskMutation]{Hooks: hooks}}
 }
 
 // SetTitle sets the "title" field.
@@ -87,7 +91,7 @@ func (_c *TaskCreate) Save(ctx context.Context) (*Task, error) {
 	if err := _c.defaults(); err != nil {
 		return nil, err
 	}
-	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
+	return _c.hooks.Save(ctx, _c.sqlSave, _c.mutation)
 }
 
 // SaveX calls Save and panics if Save returns an error.
@@ -156,16 +160,16 @@ func (_c *TaskCreate) check() error {
 }
 
 func (_c *TaskCreate) sqlSave(ctx context.Context) (*Task, error) {
-	if err := _c.check(); err != nil {
-		return nil, err
-	}
-	_node, _spec := _c.createSpec()
-	if err := sqlgraph.CreateNode(ctx, _c.driver, _spec); err != nil {
-		if sqlgraph.IsConstraintError(err) {
-			err = &ConstraintError{msg: err.Error(), wrap: err}
-		}
-		return nil, err
-	}
+	return entCreateRuntime.SQLCreateNode(ctx, _c.driver, _c.check,
+		func() (*Task, *sqlgraph.CreateSpec, error) {
+			node, spec := _c.createSpec()
+			return node, spec, nil
+		},
+		_c.finishCreate, wrapCreateConstraint,
+	)
+}
+
+func (_c *TaskCreate) finishCreate(_node *Task, _spec *sqlgraph.CreateSpec) (*Task, error) {
 	if _spec.ID.Value != nil {
 		if id, ok := _spec.ID.Value.(*uuid.UUID); ok {
 			_node.ID = *id
@@ -470,7 +474,7 @@ func (_c *TaskCreateBulk) Save(ctx context.Context) ([]*Task, error) {
 	return entCreateRuntime.SQLCreateBulk(ctx, _c.builders,
 		func(b *TaskCreate) []Hook {
 			b.defaults()
-			return b.hooks
+			return b.hooks.Hooks
 		},
 		(*TaskCreate).Mutation,
 		func(b *TaskCreate, m *TaskMutation) (*Task, *sqlgraph.CreateSpec, error) {

@@ -11,7 +11,25 @@ in the LICENSE file in the root directory of this source tree.
 {{ $receiver := $.Scope.Receiver }}
 {{ $mutation := print $receiver ".mutation"  }}
 {{ $pkg := base $.Config.Package }}
+{{ $shared := and $.Config.GenericBuilders (not $.HasBlobFields) }}
 
+{{ if $shared }}
+func ({{ $receiver }} *{{ $builder }}) sqlSave(ctx context.Context) (*{{ $.Name }}, error) {
+	return entCreateRuntime.SQLCreateNode(ctx, {{ $receiver }}.driver, {{ $receiver }}.check,
+		{{- if $.HasValueScanner }}
+		{{ $receiver }}.createSpec,
+		{{- else }}
+		func() (*{{ $.Name }}, *sqlgraph.CreateSpec, error) {
+			node, spec := {{ $receiver }}.createSpec()
+			return node, spec, nil
+		},
+		{{- end }}
+		{{ $receiver }}.finishCreate, wrapCreateConstraint,
+	)
+}
+
+func ({{ $receiver }} *{{ $builder }}) finishCreate(_node *{{ $.Name }}, _spec *sqlgraph.CreateSpec) (*{{ $.Name }}, error) {
+{{- else }}
 func ({{ $receiver }} *{{ $builder }}) sqlSave(ctx context.Context) (*{{ $.Name }}, error) {
 	if err := {{ $receiver }}.check(); err != nil {
 		return nil, err
@@ -122,6 +140,7 @@ func ({{ $receiver }} *{{ $builder }}) sqlSave(ctx context.Context) (*{{ $.Name 
 		})
 		txd.mu.Unlock()
 	}
+	{{- end }}
 	{{- end }}
 	{{- if $.HasCompositeID }}
 	{{- else if or $.ID.HasValueScanner $.ID.Type.ValueScanner (not $.ID.Type.Numeric) }}
@@ -430,8 +449,8 @@ func ({{ $receiver }} *{{ $builder }}) Save(ctx context.Context) ([]*{{ $.Name }
 				{{- end }}
 				return nodes[i], nil
 			})
-			for i := len(builder.hooks) - 1; i >= 0; i-- {
-				mut = builder.hooks[i](mut)
+			for i := len(builder.hooks{{ if $.Config.GenericBuilders }}.Hooks{{ end }}) - 1; i >= 0; i-- {
+				mut = builder.hooks{{ if $.Config.GenericBuilders }}.Hooks{{ end }}[i](mut)
 			}
 			mutators[i] = mut
 		}(i, ctx)
@@ -484,7 +503,7 @@ func ({{ $receiver }} *{{ $builder }}) ExecX(ctx context.Context) {
 			{{- if $.HasDefault }}
 				b.defaults()
 			{{- end }}
-			return b.hooks
+			return b.hooks.Hooks
 		},
 		(*{{ $create }}).Mutation,
 		func(b *{{ $create }}, m *{{ $mutation }}) (*{{ $.Name }}, *sqlgraph.CreateSpec, error) {

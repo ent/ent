@@ -524,6 +524,10 @@ func withHooks[V Value, M any, PM interface {
 	return nv, nil
 }
 
+func wrapCreateConstraint(err error) error {
+	return &ConstraintError{msg: err.Error(), wrap: err}
+}
+
 // setContextOp returns a new context with the given QueryContext attached (including its op) in case it does not exist.
 func setContextOp(ctx context.Context, qc *QueryContext, op string) context.Context {
 	if ent.QueryFromContext(ctx) == nil {

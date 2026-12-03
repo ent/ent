@@ -9,6 +9,7 @@ in the LICENSE file in the root directory of this source tree.
 {{ define "create" }}
 {{ $pkg := base $.Config.Package }}
 {{ $runtimeRequired := or $.NumHooks $.NumPolicy }}
+{{ $shared := and $.Config.GenericBuilders (eq $.Storage.Name "sql") }}
 
 {{ template "header" $ }}
 
@@ -16,25 +17,32 @@ in the LICENSE file in the root directory of this source tree.
 	{{ template "import" . }}
 {{ end }}
 
-{{ if and $.Config.GenericBuilders (eq $.Storage.Name "sql") }}
+{{ if $shared }}
 import entCreateRuntime "entgo.io/ent/entrt"
 {{ end }}
 
 {{ $builder := $.CreateName }}
 {{ $receiver := $.CreateReceiver }}
 {{ $mutation := print $receiver ".mutation" }}
+{{ $base := printf "entCreateRuntime.FluentCreate[*%s, %s, *%s]" $.Name $.MutationName $.MutationName }}
 
 // {{ $builder }} is the builder for creating a {{ $.Name }} entity.
 type {{ $builder }} struct {
 	config
 	mutation *{{  $.MutationName }}
-	hooks []Hook
+	hooks {{ if $shared }}{{ $base }}{{ else }}[]Hook{{ end }}
 	{{- /* Additional fields to add to the builder. */}}
 	{{- $tmpl := printf "dialect/%s/create/fields" $.Storage }}
 	{{- if hasTemplate $tmpl }}
 		{{- xtemplate $tmpl . }}
 	{{- end }}
 }
+
+{{ if $shared }}
+func new{{ $builder }}(c config, mutation *{{ $.MutationName }}, hooks []Hook) *{{ $builder }} {
+	return &{{ $builder }}{config: c, mutation: mutation, hooks: {{ $base }}{Hooks: hooks}}
+}
+{{ end }}
 
 {{ with extend $ "Receiver" $receiver "Builder" $builder }}
 	{{ template "setter" . }}
@@ -51,7 +59,11 @@ func ({{ $receiver }} *{{ $builder }}) Save(ctx context.Context) (*{{ $.Name }},
 			{{ $receiver }}.defaults()
 		{{- end }}
 	{{- end }}
+	{{- if $shared }}
+	return {{ $receiver }}.hooks.Save(ctx, {{ $receiver }}.{{ $.Storage }}Save, {{ $mutation }})
+	{{- else }}
 	return withHooks(ctx, {{ $receiver }}.{{ $.Storage }}Save, {{ $mutation }}, {{ $receiver }}.hooks)
+	{{- end }}
 }
 
 // SaveX calls Save and panics if Save returns an error.
