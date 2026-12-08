@@ -13,6 +13,9 @@ import (
 	"bytes"
 	{{ template "imports" }}
 
+	{{- with .Registrar }}
+	_ {{ printf "%q" . }}
+	{{- end }}
 	entschema {{ printf "%q" .Package }}
 )
 
@@ -38,6 +41,8 @@ func fail(err error) {
 	os.Stderr.WriteString(err.Error()+"\n")
 	os.Exit(1)
 }
+
+func fieldInfo(info *field.TypeInfo) *field.TypeInfo { return info }
 
 {{ template "schema" }}
 
