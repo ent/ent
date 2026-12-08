@@ -79,7 +79,8 @@ func Generate(schemaPath string, cfg *gen.Config, options ...Option) error {
 			_ = undo()
 		}
 	}()
-	return generate(schemaPath, cfg)
+	err = generate(schemaPath, cfg)
+	return err
 }
 
 func normalizePkg(c *gen.Config) error {
