@@ -625,6 +625,18 @@ type IndexAnnotation struct {
 	//		)
 	//	CREATE INDEX "table_a" ON "table"("a") WHERE (b AND c > 0)
 	Where string
+
+	// NullsNotDistinct makes a unique index treat NULL values as equal,
+	// so two rows with NULL in the same indexed column conflict.
+	// Works only in PostgreSQL 15 and above.
+	//
+	//	index.Fields("a", "b").
+	//		Unique().
+	//		Annotations(
+	//			entsql.IndexNullsNotDistinct(),
+	//		)
+	//	CREATE UNIQUE INDEX "table_a_b" ON "table"("a", "b") NULLS NOT DISTINCT
+	NullsNotDistinct bool
 }
 
 // Prefix returns a new index annotation with a single string column index.
@@ -780,6 +792,21 @@ func IndexWhere(pred string) *IndexAnnotation {
 	return &IndexAnnotation{Where: pred}
 }
 
+// IndexNullsNotDistinct makes a unique index treat NULL values as equal,
+// so two rows with NULL in the same indexed column conflict.
+// Works only in PostgreSQL 15 and above.
+// Read more: https://postgresql.org/docs/current/indexes-unique.html.
+//
+//	index.Fields("a", "b").
+//		Unique().
+//		Annotations(
+//			entsql.IndexNullsNotDistinct(),
+//		)
+//	CREATE UNIQUE INDEX "table_a_b" ON "table"("a", "b") NULLS NOT DISTINCT
+func IndexNullsNotDistinct() *IndexAnnotation {
+	return &IndexAnnotation{NullsNotDistinct: true}
+}
+
 // Name describes the annotation name.
 func (IndexAnnotation) Name() string {
 	return "EntSQLIndexes"
@@ -847,6 +874,9 @@ func (a IndexAnnotation) Merge(other schema.Annotation) schema.Annotation {
 	}
 	if ant.Where != "" {
 		a.Where = ant.Where
+	}
+	if ant.NullsNotDistinct {
+		a.NullsNotDistinct = ant.NullsNotDistinct
 	}
 	return a
 }

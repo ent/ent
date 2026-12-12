@@ -249,6 +249,12 @@ func (d *Postgres) atIndex(idx1 *Index, t2 *schema.Table, idx2 *schema.Index) er
 	if idx1.Annotation != nil && idx1.Annotation.Where != "" {
 		idx2.AddAttrs(&postgres.IndexPredicate{P: idx1.Annotation.Where})
 	}
+	if idx1.Annotation != nil && idx1.Annotation.NullsNotDistinct {
+		if !idx1.Unique {
+			return fmt.Errorf("NULLS NOT DISTINCT is set on index %q, which is not unique", idx1.Name)
+		}
+		idx2.AddAttrs(&postgres.IndexNullsDistinct{V: false})
+	}
 	return nil
 }
 
