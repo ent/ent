@@ -70,13 +70,21 @@ func (c *Config) Load() (*SchemaSpec, error) {
 	if len(c.Names) == 0 {
 		return nil, fmt.Errorf("entc/load: no schema found in: %s", c.Path)
 	}
+	if err := os.MkdirAll(".entc", os.ModePerm); err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(".entc")
+	pkg, err := importPath(spec.PkgPath)
+	if err != nil {
+		return nil, fmt.Errorf("entc/load: resolve import path: %w", err)
+	}
 	var b bytes.Buffer
 	err = buildTmpl.ExecuteTemplate(&b, "main", struct {
 		*Config
 		Package string
 	}{
 		Config:  c,
-		Package: spec.PkgPath,
+		Package: pkg,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("entc/load: execute template: %w", err)
@@ -85,14 +93,10 @@ func (c *Config) Load() (*SchemaSpec, error) {
 	if err != nil {
 		return nil, fmt.Errorf("entc/load: format template: %w", err)
 	}
-	if err := os.MkdirAll(".entc", os.ModePerm); err != nil {
-		return nil, err
-	}
 	target := fmt.Sprintf(".entc/%s.go", filename(spec.PkgPath))
 	if err := os.WriteFile(target, buf, 0644); err != nil {
 		return nil, fmt.Errorf("entc/load: write file %s: %w", target, err)
 	}
-	defer os.RemoveAll(".entc")
 	out, err := gorun(target, c.BuildFlags)
 	if err != nil {
 		return nil, err
@@ -318,6 +322,32 @@ func schemaTemplates() ([]string, error) {
 		fmt.Sprintf(`{{ define "schema" }} %s {{ end }}`, code.String()),
 		fmt.Sprintf(`{{ define "imports" }} %s {{ end }}`, strings.Join(imports, "\n")),
 	}, nil
+}
+
+// importPath returns the path used by the generated program to import the schema
+// package. In GOPATH mode, a package that lives outside of GOPATH (for example, when
+// it is reached through a symlink) gets a "_/<abs-dir>" path, which cannot be imported.
+// In this case, the schema package is imported using a path relative to ".entc".
+func importPath(pkgPath string) (string, error) {
+	if !strings.HasPrefix(pkgPath, "_/") {
+		return pkgPath, nil
+	}
+	base, err := filepath.Abs(".entc")
+	if err != nil {
+		return "", err
+	}
+	if base, err = filepath.EvalSymlinks(base); err != nil {
+		return "", err
+	}
+	dir, err := filepath.EvalSymlinks(filepath.FromSlash(pkgPath[1:]))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(base, dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 func filename(pkg string) string {
