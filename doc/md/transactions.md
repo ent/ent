@@ -175,6 +175,23 @@ func Do(ctx context.Context, client *ent.Client) error {
 }
 ```
 
+## Underlying Transaction
+
+Code outside ent, such as a job queue that enqueues jobs within an existing transaction, can run in the
+same transaction through `Tx.Underlying`. With the [sql](sql-integration.md) driver, it returns a
+`*sql.Tx` from `entgo.io/ent/dialect/sql`, which holds the `*sql.Tx` from `database/sql`:
+
+```go
+tx, err := client.Tx(ctx)
+if err != nil {
+    return err
+}
+stdTx := tx.Underlying().(*entsql.Tx).Tx.(*sql.Tx)
+// Run the other library's statements on stdTx.
+```
+
+Commit or roll back the transaction through `tx`, so its hooks run.
+
 ## Isolation Levels
 
 Some drivers support tweaking a transaction's isolation level. For example, with the [sql](sql-integration.md) driver, you can do so with the `BeginTx` method.
