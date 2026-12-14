@@ -1141,6 +1141,20 @@ func aliases(g *Graph) {
 	}
 }
 
+// UpsertEnabled reports whether the "sql/upsert" feature generates the OnConflict
+// builders of the type: the feature is enabled, and the entsql annotation of the
+// type does not turn it off with entsql.WithUpsert(false).
+func (t Type) UpsertEnabled() (bool, error) {
+	enabled, err := t.FeatureEnabled(FeatureUpsert.Name)
+	if err != nil || !enabled {
+		return false, err
+	}
+	if ant := t.EntSQL(); ant != nil && ant.WithUpsert != nil {
+		return *ant.WithUpsert, nil
+	}
+	return true, nil
+}
+
 // sqlComment returns the SQL database comment for the node (table), if defined and enabled.
 func (t Type) sqlComment() string {
 	if ant := t.EntSQL(); ant == nil || ant.WithComments == nil || !*ant.WithComments {
