@@ -553,6 +553,15 @@ The framework provides a few built-in validators for each type:
   - `MinLen(i)`
   - `NotEmpty`
 
+A required field must be set on creation if it has no default, but a required
+string can still be set to `""`. `NotEmpty()` validates the value, not whether
+it was set. These options can be used independently:
+
+```go
+field.String("name").NotEmpty(),                // Must be set to a non-empty string.
+field.String("nickname").Optional().NotEmpty(), // May be omitted, but rejects "" when set.
+```
+
 ## Optional
 
 Optional fields are fields that are not required in the entity creation, and
