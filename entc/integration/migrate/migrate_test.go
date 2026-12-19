@@ -20,6 +20,7 @@ import (
 	"text/template"
 
 	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/schema"
 	"entgo.io/ent/entc/integration/migrate/entv1"
@@ -166,6 +167,62 @@ func TestPostgres(t *testing.T) {
 			err = dev.Exec(ctx, "CREATE TYPE customtype as range (subtype = time)", []any{}, nil)
 			require.NoError(t, err, "creating custom type on dev database")
 			ConsistentVersioned(t, devURL)
+		})
+	}
+}
+
+func TestPostgresNullsNotDistinct(t *testing.T) {
+	for version, port := range map[string]int{"15": 5435, "16": 5436, "17": 5437} {
+		t.Run(version, func(t *testing.T) {
+			dsn := fmt.Sprintf("host=localhost port=%d user=postgres password=pass sslmode=disable", port)
+			root, err := sql.Open(dialect.Postgres, dsn)
+			require.NoError(t, err)
+			defer root.Close()
+			ctx := context.Background()
+			require.NoError(t, root.Exec(ctx, "DROP DATABASE IF EXISTS nulls_not_distinct", []any{}, nil))
+			require.NoError(t, root.Exec(ctx, "CREATE DATABASE nulls_not_distinct", []any{}, nil))
+			defer root.Exec(ctx, "DROP DATABASE nulls_not_distinct", []any{}, nil)
+			drv, err := sql.Open(dialect.Postgres, dsn+" dbname=nulls_not_distinct")
+			require.NoError(t, err)
+			defer drv.Close()
+
+			id := &schema.Column{Name: "id", Type: field.TypeInt, Increment: true}
+			a := &schema.Column{Name: "a", Type: field.TypeString}
+			b := &schema.Column{Name: "b", Type: field.TypeString, Nullable: true}
+			table := &schema.Table{
+				Name:       "users",
+				Columns:    []*schema.Column{id, a, b},
+				PrimaryKey: []*schema.Column{id},
+				Indexes: []*schema.Index{
+					{Name: "user_a_b", Unique: true, Columns: []*schema.Column{a, b}, Annotation: entsql.NullsNotDistinct()},
+				},
+			}
+			m, err := schema.NewMigrate(drv)
+			require.NoError(t, err)
+			require.NoError(t, m.Create(ctx, table))
+
+			rows, err := drv.QueryContext(ctx, "select indexdef from pg_indexes where indexname=$1", "user_a_b")
+			require.NoError(t, err)
+			d, err := sql.ScanString(rows)
+			require.NoError(t, err)
+			require.NoError(t, rows.Close())
+			require.Equal(t, "CREATE UNIQUE INDEX user_a_b ON public.users USING btree (a, b) NULLS NOT DISTINCT", d)
+
+			require.NoError(t, drv.Exec(ctx, "INSERT INTO users (a) VALUES ('x')", []any{}, nil))
+			err = drv.Exec(ctx, "INSERT INTO users (a) VALUES ('x')", []any{}, nil)
+			require.Error(t, err, "a second NULL in b violates the unique index")
+
+			// The index read back from the database matches the desired one.
+			m, err = schema.NewMigrate(drv, schema.WithDiffHook(func(next schema.Differ) schema.Differ {
+				return schema.DiffFunc(func(current, desired *atlas.Schema) ([]atlas.Change, error) {
+					changes, err := next.Diff(current, desired)
+					require.NoError(t, err)
+					require.Empty(t, changes)
+					return changes, nil
+				})
+			}))
+			require.NoError(t, err)
+			require.NoError(t, m.Create(ctx, table))
 		})
 	}
 }
