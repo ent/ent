@@ -11,35 +11,35 @@ in the LICENSE file in the root directory of this source tree.
 
 {{/* Template for adding the "conflict" field to the create builder. */}}
 {{ define "dialect/sql/create/fields/additional/upsert" -}}
-	{{- if $.FeatureEnabled "sql/upsert" }}
+	{{- if $.UpsertEnabled }}
 		conflict []sql.ConflictOption
 	{{- end }}
 {{- end -}}
 
 {{/* Template for adding the "conflict" field to the create-bulk builder. */}}
 {{ define "dialect/sql/create_bulk/fields/additional/upsert" -}}
-	{{- if $.FeatureEnabled "sql/upsert" }}
+	{{- if $.UpsertEnabled }}
 		conflict []sql.ConflictOption
 	{{- end }}
 {{- end -}}
 
 {{/* Template for passing the "OnConflict" options to the sqlgraph.CreateSpec. */}}
 {{- define "dialect/sql/create/spec/upsert" }}
-	{{- if $.FeatureEnabled "sql/upsert" }}
+	{{- if $.UpsertEnabled }}
 		_spec.OnConflict = {{ $.Scope.Receiver }}.conflict
 	{{- end }}
 {{- end }}
 
 {{/* Template for passing the "OnConflict" options to the sqlgraph.BatchCreateSpec. */}}
 {{- define "dialect/sql/create_bulk/spec/upsert" }}
-	{{- if $.FeatureEnabled "sql/upsert" }}
+	{{- if $.UpsertEnabled }}
 		spec.OnConflict = {{ $.Scope.Receiver }}.conflict
 	{{- end }}
 {{- end }}
 
 {{/* Template for adding the "OnConflict" methods to the create builder. */}}
 {{ define "dialect/sql/create/additional/upsert" }}
-	{{ if $.FeatureEnabled "sql/upsert" }}
+	{{ if $.UpsertEnabled }}
 		{{ template "helper/upsertone" $ }}
 	{{ end }}
 {{ end }}
@@ -278,7 +278,7 @@ func (u *{{ $upsertOne }}) ExecX(ctx context.Context) {
 
 
 {{ define "dialect/sql/create_bulk/additional/upsert" }}
-	{{ if $.FeatureEnabled "sql/upsert" }}
+	{{ if $.UpsertEnabled }}
 		{{ template "helper/upsertbulk" $ }}
 	{{ end }}
 {{ end }}

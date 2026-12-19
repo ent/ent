@@ -142,6 +142,27 @@ func TestType_Table(t *testing.T) {
 	}
 }
 
+func TestType_UpsertEnabled(t *testing.T) {
+	tests := []struct {
+		features    []Feature
+		annotations map[string]any
+		expected    bool
+	}{
+		{nil, nil, false},
+		{nil, dict("EntSQL", dict("with_upsert", true)), false},
+		{[]Feature{FeatureUpsert}, nil, true},
+		{[]Feature{FeatureUpsert}, dict("EntSQL", nil), true},
+		{[]Feature{FeatureUpsert}, dict("EntSQL", dict("with_upsert", true)), true},
+		{[]Feature{FeatureUpsert}, dict("EntSQL", dict("with_upsert", false)), false},
+	}
+	for _, tt := range tests {
+		typ := &Type{Name: "T", Config: &Config{Features: tt.features}, Annotations: tt.annotations}
+		enabled, err := typ.UpsertEnabled()
+		require.NoError(t, err)
+		require.Equal(t, tt.expected, enabled)
+	}
+}
+
 func TestField_EnumName(t *testing.T) {
 	tests := []struct {
 		name string

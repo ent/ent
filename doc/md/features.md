@@ -414,6 +414,19 @@ client.User.
 // INSERT INTO "users" (...) VALUES ... ON CONFLICT WHERE ... DO UPDATE SET ... WHERE ...
 ```
 
+The option generates the upsert builders for every schema. A schema that is never upserted can opt out of
+them with the `entsql.WithUpsert` annotation, which keeps the generated code and the compiled package smaller.
+Set it on a shared mixin to turn the builders off by default, and back on in the schemas that need them:
+
+```go
+// Annotations of the User schema.
+func (User) Annotations() []schema.Annotation {
+	return []schema.Annotation{
+		entsql.WithUpsert(false),
+	}
+}
+```
+
 ### Globally Unique ID
 
 By default, SQL primary-keys start from 1 for each table; which means that multiple entities of different types
