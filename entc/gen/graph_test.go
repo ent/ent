@@ -261,6 +261,12 @@ func TestNewGraphThroughDuplicates(t *testing.T) {
 	require.EqualError(t, err, `entc/gen: resolving edges: edge User.groups defined with Through("group_edges", T1.Type), but schema User already has an edge named group_edges`)
 }
 
+func TestNewGraphTemplateImportAlias(t *testing.T) {
+	graph, err := NewGraph(&Config{Package: "entc/gen", Storage: drivers[0]}, &load.Schema{Name: "Sync"})
+	require.NoError(t, err)
+	require.Equal(t, "gensync", graph.Nodes[0].PackageAlias())
+}
+
 func TestRelation(t *testing.T) {
 	require := require.New(t)
 	_, err := NewGraph(&Config{Package: "entc/gen", Storage: drivers[0]}, T1)
