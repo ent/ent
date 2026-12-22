@@ -115,6 +115,17 @@ type Annotation struct {
 	//
 	WithComments *bool `json:"with_comments,omitempty"`
 
+	// WithUpsert specifies whether the "sql/upsert" feature generates the
+	// OnConflict builders of the type. It has no effect when the feature
+	// is not enabled. Defaults to true. For example:
+	//
+	//	upsertEnabled := false
+	//	entsql.Annotation{
+	//		WithUpsert: &upsertEnabled,
+	//	}
+	//
+	WithUpsert *bool `json:"with_upsert,omitempty"`
+
 	// Incremental defines the auto-incremental behavior of a column. For example:
 	//
 	//  incrementalEnabled := true
@@ -358,6 +369,21 @@ func WithComments(b bool) *Annotation {
 	}
 }
 
+// WithUpsert specifies whether the "sql/upsert" feature generates the
+// OnConflict builders of the type. Turning it off for types that are never
+// upserted keeps the generated code, and the compiled package, smaller.
+//
+//	func (T) Annotations() []schema.Annotation {
+//		return []schema.Annotation{
+//			entsql.WithUpsert(false),
+//		}
+//	}
+func WithUpsert(b bool) *Annotation {
+	return &Annotation{
+		WithUpsert: &b,
+	}
+}
+
 // OnDelete specifies a custom referential action for DELETE operations on parent
 // table that has matching rows in the child table.
 //
@@ -437,6 +463,9 @@ func (a Annotation) Merge(other schema.Annotation) schema.Annotation {
 	}
 	if b := ant.WithComments; b != nil {
 		a.WithComments = b
+	}
+	if b := ant.WithUpsert; b != nil {
+		a.WithUpsert = b
 	}
 	if i := ant.Incremental; i != nil {
 		a.Incremental = i
