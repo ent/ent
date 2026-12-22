@@ -36,6 +36,8 @@ const (
 	FieldArchive = "archive"
 	// FieldReport holds the string denoting the report field in the database.
 	FieldReport = "report"
+	// FieldSummary holds the string denoting the summary field in the database.
+	FieldSummary = "summary"
 	// Table holds the table name of the document in the database.
 	Table = "documents"
 )
@@ -47,6 +49,7 @@ var Columns = []string{
 	FieldAttachment,
 	FieldPayload,
 	FieldReport,
+	FieldSummary,
 	"content_key",
 	"thumbnail_key",
 	"attachment_key",
@@ -55,6 +58,7 @@ var Columns = []string{
 	"description_key",
 	"archive_key",
 	"report_key",
+	"summary_key",
 }
 
 // BlobKeys holds the SQL columns for blob storage keys.
@@ -67,6 +71,7 @@ var BlobKeys = []string{
 	"description_key",
 	"archive_key",
 	"report_key",
+	"summary_key",
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).

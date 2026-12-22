@@ -1351,6 +1351,10 @@ func (f Field) MutationAppended() string {
 // A field can be required in one database, but optional in the other. e.g.,
 // in case a SchemaType was defined as "serial" for PostgreSQL, but "int" for SQLite.
 func (f Field) RequiredFor() (dialects []string) {
+	// A blob field's value goes to blob storage, whatever default its data column has.
+	if f.IsBlob() {
+		return f.cfg.Storage.Dialects
+	}
 	seen := make(map[string]struct{})
 	switch f.def.SchemaType[dialect.Postgres] {
 	case postgres.TypeSerial, postgres.TypeBigSerial, postgres.TypeSmallSerial:
@@ -1423,7 +1427,7 @@ func (f Field) IsBlobNoColumn() bool {
 }
 
 // IsBlobPreferred reports whether this blob field moved from DualWrite to writing blob storage only.
-// Its data column is still read, for rows with no blob key, and set to NULL on every write.
+// Its data column is still read, for rows with no blob key, and set to its default on every write.
 func (f Field) IsBlobPreferred() bool {
 	return f.IsBlob() && f.def.BlobPreferred
 }
@@ -1733,12 +1737,10 @@ func (f Field) standardNullType() bool {
 // in case of ID field, unless stated otherwise.
 func (f Field) Column() *schema.Column {
 	c := &schema.Column{
-		Name:   f.StorageKey(),
-		Type:   f.Type.Type,
-		Unique: f.Unique,
-		// The code no longer writes values to the data column of a BlobPreferred
-		// field, so it must allow NULL values until it is dropped.
-		Nullable: f.Optional || f.IsBlobPreferred(),
+		Name:     f.StorageKey(),
+		Type:     f.Type.Type,
+		Unique:   f.Unique,
+		Nullable: f.Optional,
 		Size:     f.size(),
 		Enums:    f.EnumValues(),
 		Comment:  f.sqlComment(),

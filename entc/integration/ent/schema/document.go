@@ -12,6 +12,7 @@ import (
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema/field"
 )
 
@@ -88,5 +89,15 @@ func (Document) Fields() []ent.Field {
 			GoType(&DocPayload{}).
 			ValueScanner(docPayloadScanner).
 			Optional(),
+		// "summary" is a BlobPreferred field with a column default, which its writes set the column to.
+		// ent's migration sets no default on this column on MySQL, so it gets NULL there.
+		field.Blob("summary").
+			BlobPreferred(map[string]string{
+				dialect.MySQL:    "longtext",
+				dialect.Postgres: "text",
+				dialect.SQLite:   "text",
+			}).
+			Optional().
+			Annotations(entsql.Default("default")),
 	}
 }

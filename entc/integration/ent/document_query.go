@@ -432,6 +432,14 @@ func (_q *DocumentQuery) loadBlobFields(ctx context.Context, nodes []*Document) 
 				n.Report = v
 			}
 		}
+		if n.summary_key != nil && *n.summary_key != "" {
+			switch data, err := _blobs.Read(ctx, document.FieldSummary, *n.summary_key); {
+			case err != nil:
+				return errors.Join(fmt.Errorf("loading summary: %w", err), _blobs.Close())
+			case data != nil:
+				n.Summary = data
+			}
+		}
 	}
 	return _blobs.Close()
 }

@@ -387,8 +387,8 @@ func TestBlobDualWriteGoType(t *testing.T) {
 	require.Equal("Config", f.Type.RType.Name)
 }
 
-// TestBlobPreferredColumn checks that BlobPreferred keeps the data column of a required
-// DualWrite field, with its type, and makes it nullable.
+// TestBlobPreferredColumn checks that BlobPreferred keeps the data column of DualWrite, with its type
+// and nullability.
 func TestBlobPreferredColumn(t *testing.T) {
 	jsonb := map[string]string{dialect.Postgres: "jsonb"}
 	g, err := NewGraph(&Config{Package: "entc/gen", Storage: drivers[0]}, &load.Schema{
@@ -396,12 +396,13 @@ func TestBlobPreferredColumn(t *testing.T) {
 		Fields: []*load.Field{
 			{Name: "dual", Info: &field.TypeInfo{Type: field.TypeBlob}, BlobDualWrite: true, BlobDWSchemaType: jsonb},
 			{Name: "preferred", Info: &field.TypeInfo{Type: field.TypeBlob}, BlobPreferred: true, BlobDWSchemaType: jsonb},
+			{Name: "optional", Info: &field.TypeInfo{Type: field.TypeBlob}, BlobPreferred: true, BlobDWSchemaType: jsonb, Optional: true},
 		},
 	})
 	require.NoError(t, err)
 	tables, err := g.Tables()
 	require.NoError(t, err)
-	for name, nullable := range map[string]bool{"dual": false, "preferred": true} {
+	for name, nullable := range map[string]bool{"dual": false, "preferred": false, "optional": true} {
 		c, ok := tables[0].Column(name)
 		require.True(t, ok, name)
 		require.Equal(t, jsonb, c.SchemaType, name)

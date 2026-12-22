@@ -1581,9 +1581,9 @@ func (b *blobBuilder) DualWrite(columnType ...map[string]string) *blobBuilder {
 }
 
 // BlobPreferred replaces DualWrite to stop writing the bytes column. Writes go to blob storage
-// only and set the column, made nullable, to NULL. Reads are as with DualWrite, so rows without
-// a blob key are still read from the column. Pass it the same columnType as DualWrite, so the
-// column is not altered.
+// only and set the column to its database default. Reads are as with DualWrite, so rows without a
+// blob key are still read from the column. Pass it the same columnType as DualWrite, so the column
+// is not altered.
 func (b *blobBuilder) BlobPreferred(columnType ...map[string]string) *blobBuilder {
 	b.desc.BlobPreferred = true
 	if len(columnType) > 0 {
