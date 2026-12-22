@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb (https://ampcode.com/docs/orbs) for work on ent: the Go
+# toolchain, the linter CI uses, warm module and build caches, and Docker with
+# the images of the integration databases.
+#
+# Amp runs this once in a fresh orb and again on top of an older snapshot, so
+# every step checks what is already there before it installs anything.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+arch="$(dpkg --print-architecture)"
+compose_file=entc/integration/docker-compose.yaml
+
+# step <name> <command...> runs the command and prints how long it took.
+step() {
+	local name=$1 start=$SECONDS
+	shift
+	echo "==> $name"
+	"$@"
+	echo "<== $name ($((SECONDS - start))s)"
+}
+
+# download <url> <file> fetches a release asset and fails on an HTTP error.
+download() {
+	curl -fsSL --retry 3 -o "$2" "$1"
+}
+
+# The Go version comes from go.mod, as it does for actions/setup-go in CI.
+install_go() {
+	local want tarball tmp
+	want="go$(sed -n 's/^go //p' go.mod)"
+	if [[ "$(head -n1 /usr/local/go/VERSION 2>/dev/null)" == "$want" ]]; then
+		echo "$want is already installed"
+	else
+		tarball="$want.linux-$arch.tar.gz"
+		tmp="$(mktemp -d)"
+		download "https://dl.google.com/go/$tarball" "$tmp/$tarball"
+		download "https://dl.google.com/go/$tarball.sha256" "$tmp/sha256"
+		echo "$(cat "$tmp/sha256")  $tmp/$tarball" | sha256sum --check --quiet -
+		sudo rm -rf /usr/local/go
+		sudo tar -C /usr/local -xzf "$tmp/$tarball"
+		rm -rf "$tmp"
+	fi
+	# /usr/local/bin is on PATH in every orb shell, so no profile change is needed.
+	sudo ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+	# ~/.local/bin is on PATH too; ~/go/bin is not.
+	mkdir -p "$HOME/.local/bin"
+	go env -w GOBIN="$HOME/.local/bin"
+}
+
+# The golangci-lint version comes from the lint job in CI.
+install_golangci_lint() {
+	local want name tmp
+	want="$(sed -n '/golangci-lint-action/,/version:/s/.*version: v//p' .github/workflows/ci.yml)"
+	if [[ -z "$want" ]]; then
+		echo "no golangci-lint version found in .github/workflows/ci.yml" >&2
+		return 1
+	fi
+	if [[ "$(golangci-lint version --short 2>/dev/null)" == "$want" ]]; then
+		echo "golangci-lint $want is already installed"
+		return
+	fi
+	name="golangci-lint-$want-linux-$arch"
+	tmp="$(mktemp -d)"
+	download "https://github.com/golangci/golangci-lint/releases/download/v$want/$name.tar.gz" "$tmp/$name.tar.gz"
+	download "https://github.com/golangci/golangci-lint/releases/download/v$want/golangci-lint-$want-checksums.txt" "$tmp/checksums.txt"
+	(cd "$tmp" && grep " $name.tar.gz\$" checksums.txt | sha256sum --check --quiet -)
+	tar -C "$tmp" -xzf "$tmp/$name.tar.gz"
+	sudo install -m 0755 "$tmp/$name/golangci-lint" /usr/local/bin/golangci-lint
+	rm -rf "$tmp"
+}
+
+# Downloads the dependencies of every module, then compiles all packages and
+# test packages of the modules built from this checkout, so the first build
+# and the first `go test` in an orb are warm.
+#
+# Those are the root module and the modules that replace entgo.io/ent with it.
+# They compile many of the same packages, and two concurrent builds do not
+# share work, so the root module goes first and the others read its results
+# from the build cache. cmd/entfix depends on a released ent and CI does not
+# build it, so only its dependencies are downloaded.
+warm_go_caches() {
+	local modules module dependents=()
+	mapfile -t modules < <(git ls-files go.mod '*/go.mod' | xargs -n1 dirname)
+	for module in "${modules[@]}"; do
+		if grep -q '^replace entgo.io/ent ' "$module/go.mod"; then
+			dependents+=("$module")
+		fi
+	done
+	in_parallel download_go_module "${modules[@]}"
+	in_parallel compile_go_module .
+	in_parallel compile_go_module "${dependents[@]}"
+}
+
+# in_parallel <function> <module...> runs the function once per module, all at
+# the same time, and fails if one of them fails.
+in_parallel() {
+	local run=$1 module pid pids=() failed=0
+	shift
+	for module in "$@"; do
+		step "$run $module" "$run" "$module" &
+		pids+=($!)
+	done
+	for pid in "${pids[@]}"; do
+		wait "$pid" || failed=1
+	done
+	return "$failed"
+}
+
+# Both functions run as background jobs, so `cd` stays in their subshell.
+download_go_module() {
+	cd "$1"
+	go mod download
+}
+
+# `go test -run '^$'` compiles every test package and runs no test. `go build`
+# then adds the packages that have no tests.
+compile_go_module() {
+	cd "$1"
+	go test -run '^$' ./... >/dev/null
+	go build ./...
+}
+
+# The integration tests in entc/integration run against databases that
+# docker-compose.yaml starts. The orb image has Docker Engine, but it is not
+# running and has no Compose plugin.
+setup_docker() {
+	local dropin=/etc/systemd/system/docker.socket.d/amp-orb.conf
+	if ! docker compose version >/dev/null 2>&1; then
+		export DEBIAN_FRONTEND=noninteractive
+		sudo -E apt-get install -y -q docker-compose-plugin ||
+			{ sudo apt-get update -q && sudo -E apt-get install -y -q docker-compose-plugin; }
+	fi
+	# Agent commands run without the docker group, so open the socket to every
+	# user of this single-user sandbox instead of requiring sudo for docker.
+	if [[ ! -f "$dropin" ]]; then
+		sudo mkdir -p "$(dirname "$dropin")"
+		printf '[Socket]\nSocketMode=0666\n' | sudo tee "$dropin" >/dev/null
+		sudo systemctl daemon-reload
+		# The socket only gets the new mode when systemd creates it again.
+		sudo systemctl stop docker.service docker.socket
+	fi
+	# Enabled units keep running in orbs that start from the snapshot.
+	sudo systemctl enable --now docker.socket docker.service
+	# The images are a cache: Compose pulls a missing one on `up`. A registry
+	# failure or rate limit must not fail setup, because Amp saves no snapshot
+	# for a failed setup.
+	docker compose -f "$compose_file" pull --quiet --policy missing ||
+		echo "WARNING: could not pull every integration database image" >&2
+}
+
+# Orbs ship a default ~/.config/amp/AGENTS.md. This replaces only the block
+# between the two markers, so repeated runs do not duplicate it.
+write_orb_guidance() {
+	local file="$HOME/.config/amp/AGENTS.md"
+	local begin='<!-- ent orb setup: begin -->' end='<!-- ent orb setup: end -->'
+	mkdir -p "$(dirname "$file")"
+	touch "$file"
+	sed -i "/^$begin\$/,/^$end\$/d" "$file"
+	cat >>"$file" <<EOF
+$begin
+# ent in this orb
+
+- \`.agents/setup\` installed $(head -n1 /usr/local/go/VERSION) in \`/usr/local/go\` and golangci-lint $(golangci-lint version --short) in \`/usr/local/bin\`. \`go install\` writes to \`~/.local/bin\`, which is on \`PATH\`.
+- The module and build caches are warm for the root, \`examples\` and \`entc/integration\` modules. \`cmd/entfix\` has its dependencies downloaded but is not compiled. Builds with \`-race\` are not cached.
+- Docker runs without \`sudo\`. Use \`docker compose\`; there is no \`docker-compose\` binary.
+- The images in \`$compose_file\` are pulled, but no database is running. Start the ones a test needs by service name, for example \`docker compose -f $compose_file up -d --wait postgres17 mysql8\`. Without service names it starts every database.
+$end
+EOF
+}
+
+step "Go toolchain" install_go
+step "golangci-lint" install_golangci_lint
+
+# Pulling images and compiling do not depend on each other. Both run as
+# background jobs, because `set -e` has no effect inside `step ... || status=$?`.
+docker_log="$(mktemp)"
+step "Docker and integration database images" setup_docker >"$docker_log" 2>&1 &
+docker_pid=$!
+step "Go module and build caches" warm_go_caches &
+go_pid=$!
+
+go_status=0 docker_status=0
+wait "$go_pid" || go_status=$?
+wait "$docker_pid" || docker_status=$?
+cat "$docker_log"
+rm -f "$docker_log"
+if ((go_status != 0 || docker_status != 0)); then
+	echo "setup failed: go caches exit $go_status, docker exit $docker_status" >&2
+	exit 1
+fi
+
+step "Orb guidance" write_orb_guidance
+echo "setup finished in ${SECONDS}s"

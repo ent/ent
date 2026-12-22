@@ -1,0 +1,151 @@
+{{/*
+Copyright 2019-present Facebook Inc. All rights reserved.
+This source code is licensed under the Apache 2.0 license found
+in the LICENSE file in the root directory of this source tree.
+*/}}
+
+{{/* gotype: entgo.io/ent/entc/gen.Type */}}
+
+{{ define "mutation/shell" -}}
+{{- with extend $ "Package" $.Package -}}
+	{{ template "header" . }}
+{{ end }}
+{{ template "import" $ }}
+import "entgo.io/ent/entrt"
+
+{{- $prefix := print $.Package "." }}
+{{- $slots := dict }}
+{{- range $f := $.Fields }}
+	{{- $slots = set $slots $f.BuilderField (len $slots) }}
+{{- end }}
+{{- range $e := $.EdgesWithID }}
+	{{- if not (hasKey $slots $e.BuilderField) }}
+		{{- $slots = set $slots $e.BuilderField (len $slots) }}
+	{{- end }}
+{{- end }}
+
+var mutationSchema = entrt.FluentMutationSchema{
+	Type: "{{ $.Name }}", CompositeID: {{ $.HasCompositeID }},
+	Fields: []entrt.FluentField{
+		{{- range $f := $.Fields }}
+			{{- $type := replace $f.Type.String $prefix "" }}
+			{{- $slot := index $slots $f.BuilderField }}
+			{{- if $f.SupportsMutationAdd }}
+				{{- $delta := replace (print $f.SignedType) $prefix "" }}
+				entrt.NewFluentNumericField[{{ $type }}]({{ $f.Constant }}, {{ $slot }}, {{ $f.Optional }}, func(p *{{ $delta }}, v {{ $delta }}) { {{ $f.MutationAddAssignExpr "p" "v" }} }),
+			{{- else }}
+				entrt.NewFluentField[{{ $type }}]({{ $f.Constant }}, {{ $slot }}, {{ $f.Optional }}),
+			{{- end }}
+		{{- end }}
+	},
+	Edges: []entrt.FluentEdge{
+		{{- range $e := $.EdgesWithID }}
+			{Name: {{ $e.Constant }}, Slot: {{ index $slots $e.BuilderField }}, Unique: {{ $e.Unique }}{{ with $e.Field }}, Field: {{ .Constant }}{{ end }}},
+		{{- end }}
+	},
+}
+
+// Mutation represents an operation that mutates the {{ $.Name }} nodes in the graph.
+type Mutation struct {
+	op ent.Op
+	typ string
+	slots [{{ len $slots }}]entrt.FluentSlot
+	cleared map[string]struct{}
+	predicates []predicate.{{ $.Name }}
+}
+
+// NewMutation creates a new Mutation for the {{ $.Name }} entity.
+func NewMutation(op ent.Op) *Mutation { return &Mutation{op: op, typ: mutationSchema.Type, cleared: make(map[string]struct{})} }
+
+func (m *Mutation) slot(i int) *entrt.FluentSlot { return &m.slots[i] }
+func (m *Mutation) state() entrt.FluentMutation { return entrt.FluentMutation{Schema: &mutationSchema, Slots: m.slots[:], Cleared: m.cleared} }
+
+func (m *Mutation) Op() ent.Op { return m.op }
+func (m *Mutation) SetOp(op ent.Op) { m.op = op }
+func (m *Mutation) Type() string { return m.typ }
+func (m *Mutation) Predicates() []predicate.{{ $.Name }} { return m.predicates }
+func (m *Mutation) Where(ps ...predicate.{{ $.Name }}) { m.predicates = append(m.predicates, ps...) }
+func (m *Mutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.{{ $.Name }}, len(ps))
+	for i := range ps { p[i] = ps[i] }
+	m.Where(p...)
+}
+
+{{- range $method := list "Fields" "AddedFields" "ClearedFields" "AddedEdges" "RemovedEdges" "ClearedEdges" }}
+func (m *Mutation) {{ $method }}() []string { return m.state().{{ $method }}() }
+{{- end }}
+{{- range $method := list "Field" "AddedField" }}
+func (m *Mutation) {{ $method }}(name string) (ent.Value, bool) { return m.state().{{ $method }}(name) }
+{{- end }}
+{{- range $method := list "SetField" "AddField" }}
+func (m *Mutation) {{ $method }}(name string, value ent.Value) error { return m.state().{{ $method }}(name, value) }
+{{- end }}
+{{- range $method := list "FieldCleared" "EdgeCleared" }}
+func (m *Mutation) {{ $method }}(name string) bool { return m.state().{{ $method }}(name) }
+{{- end }}
+{{- range $method := list "ClearField" "ResetField" "ClearEdge" "ResetEdge" }}
+func (m *Mutation) {{ $method }}(name string) error { return m.state().{{ $method }}(name) }
+{{- end }}
+{{- range $method := list "AddedIDs" "RemovedIDs" }}
+func (m *Mutation) {{ $method }}(name string) []ent.Value { return m.state().{{ $method }}(name) }
+{{- end }}
+func (m *Mutation) OldField(ctx context.Context, name string) (ent.Value, error) { return m.state().OldField(ctx, name) }
+
+{{ range $i, $f := $.Fields }}
+	{{- $type := replace $f.Type.String $prefix "" }}
+	{{- $slot := index $slots $f.BuilderField }}
+	// {{ $f.MutationSet }} sets the "{{ $f.Name }}" field.
+	func (m *Mutation) {{ $f.MutationSet }}(v {{ $type }}) { entrt.FluentSet(m.slot({{ $slot }}), v) }
+	// {{ $f.MutationGet }} returns the value of the "{{ $f.Name }}" field in the mutation.
+	func (m *Mutation) {{ $f.MutationGet }}() ({{ $type }}, bool) { return entrt.FluentGet[{{ $type }}](m.slot({{ $slot }})) }
+	// {{ $f.MutationReset }} resets all changes to the "{{ $f.Name }}" field.
+	func (m *Mutation) {{ $f.MutationReset }}() { _ = m.ResetField({{ $f.Constant }}) }
+	{{- if $f.SupportsMutationAdd }}
+		{{- $delta := replace (print $f.SignedType) $prefix "" }}
+		// {{ $f.MutationAdd }} adds to the "{{ $f.Name }}" field.
+		func (m *Mutation) {{ $f.MutationAdd }}(v {{ $delta }}) { entrt.FluentAdd(m.slot({{ $slot }}), mutationSchema.Fields[{{ $i }}], v) }
+		// {{ $f.MutationAdded }} returns the amount added to "{{ $f.Name }}".
+		func (m *Mutation) {{ $f.MutationAdded }}() ({{ $delta }}, bool) { return entrt.FluentAdded[{{ $delta }}](m.slot({{ $slot }})) }
+	{{- end }}
+	{{- if $f.SupportsMutationAppend }}
+		// {{ $f.MutationAppend }} appends values to the "{{ $f.Name }}" field.
+		func (m *Mutation) {{ $f.MutationAppend }}(v {{ $type }}) { entrt.FluentAppend(m.slot({{ $slot }}), v) }
+		// {{ $f.MutationAppended }} returns the appended values of "{{ $f.Name }}".
+		func (m *Mutation) {{ $f.MutationAppended }}() ({{ $type }}, bool) { return entrt.FluentAppended[{{ $type }}](m.slot({{ $slot }})) }
+	{{- end }}
+	{{- if $f.Optional }}
+		// {{ $f.MutationClear }} clears the "{{ $f.Name }}" field.
+		func (m *Mutation) {{ $f.MutationClear }}() { _ = m.ClearField({{ $f.Constant }}) }
+		// {{ $f.MutationCleared }} reports whether "{{ $f.Name }}" was cleared.
+		func (m *Mutation) {{ $f.MutationCleared }}() bool { return m.FieldCleared({{ $f.Constant }}) }
+	{{- end }}
+{{ end }}
+
+{{ range $i, $e := $.EdgesWithID }}
+	{{- $slot := index $slots $e.BuilderField }}
+	{{- $id := replace $e.Type.ID.Type.String $prefix "" }}
+	{{- if $e.Unique }}
+		{{- if not $e.HasFieldSetter }}
+			// {{ $e.MutationSet }} sets the "{{ $e.Name }}" edge by ID.
+			func (m *Mutation) {{ $e.MutationSet }}(id {{ $id }}) { entrt.FluentEdgeSet(m.slot({{ $slot }}), id) }
+			// {{ $e.StructField }}ID returns the ID assigned to "{{ $e.Name }}".
+			func (m *Mutation) {{ $e.StructField }}ID() ({{ $id }}, bool) { return entrt.FluentGet[{{ $id }}](m.slot({{ $slot }})) }
+		{{- end }}
+	{{- else }}
+		// {{ $e.MutationAdd }} adds IDs to the "{{ $e.Name }}" edge.
+		func (m *Mutation) {{ $e.MutationAdd }}(ids ...{{ $id }}) { entrt.FluentEdgeAdd(m.slot({{ $slot }}), ids...) }
+		// {{ $e.MutationRemove }} removes IDs from the "{{ $e.Name }}" edge.
+		func (m *Mutation) {{ $e.MutationRemove }}(ids ...{{ $id }}) { entrt.FluentEdgeRemove(m.slot({{ $slot }}), ids...) }
+		// Removed{{ $e.StructField }}IDs returns IDs removed from "{{ $e.Name }}".
+		func (m *Mutation) Removed{{ $e.StructField }}IDs() []{{ $id }} { return entrt.FluentEdgeIDs[{{ $id }}](m.slot({{ $slot }}), false, true) }
+	{{- end }}
+	// {{ $e.StructField }}IDs returns IDs assigned to the "{{ $e.Name }}" edge.
+	func (m *Mutation) {{ $e.StructField }}IDs() []{{ $id }} { return entrt.FluentEdgeIDs[{{ $id }}](m.slot({{ $slot }}), {{ $e.Unique }}, false) }
+	// {{ $e.MutationClear }} clears the "{{ $e.Name }}" edge.
+	func (m *Mutation) {{ $e.MutationClear }}() { m.state().ClearEdgeSlot(mutationSchema.Edges[{{ $i }}]) }
+	// {{ $e.MutationCleared }} reports whether "{{ $e.Name }}" was cleared.
+	func (m *Mutation) {{ $e.MutationCleared }}() bool { return {{ with $e.Field }}{{ if .Optional }}m.{{ .MutationCleared }}() || {{ end }}{{ end }}m.EdgeCleared({{ $e.Constant }}) }
+	// {{ $e.MutationReset }} resets all changes to the "{{ $e.Name }}" edge.
+	func (m *Mutation) {{ $e.MutationReset }}() { _ = m.ResetEdge({{ $e.Constant }}) }
+{{ end }}
+{{- end }}

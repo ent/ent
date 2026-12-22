@@ -357,16 +357,22 @@ func ({{ $receiver }} *{{ $builder }}) sqlSave(ctx context.Context) (_node {{ if
 {{ define "dialect/sql/defedge" }}
 	{{- $e := $.Scope.Edge -}}
 	{{- $receiver := $.Scope.Receiver -}}
+	{{- $columns := printf "[]string{%s.%s}" $.Package $e.ColumnConstant -}}
+	{{- if $e.M2M -}}{{- $columns = printf "%s.%s" $.Package $e.PKConstant -}}{{- end -}}
+	{{- if $.Scope.SharedCreate -}}
+	edge := entCreateRuntime.SQLCreateEdgeSpec(sqlgraph.{{ $e.Rel.Type }}, {{ $e.IsInverse }}, {{ $e.Bidi }}, {{ $.Package }}.{{ $e.TableConstant }}, {{ $columns }}, {{ $e.Type.Package }}.{{ $e.Type.ID.Constant }}, field.{{ $e.Type.ID.Type.ConstName }})
+	{{- else -}}
 	edge := &sqlgraph.EdgeSpec{
 		Rel: sqlgraph.{{ $e.Rel.Type }},
 		Inverse: {{ $e.IsInverse }},
 		Table: {{ $.Package }}.{{ $e.TableConstant }},
-		Columns: {{ if $e.M2M }}{{ $.Package }}.{{ $e.PKConstant }}{{ else }}[]string{ {{ $.Package }}.{{ $e.ColumnConstant }} }{{ end }},
+		Columns: {{ $columns }},
 		Bidi: {{ $e.Bidi }},
 		Target: &sqlgraph.EdgeTarget{
 			IDSpec: sqlgraph.NewFieldSpec({{ $e.Type.Package }}.{{ $e.Type.ID.Constant }}, field.{{ $e.Type.ID.Type.ConstName }}),
 		},
 	}
+	{{- end }}
 	{{- /* Allow mutating the sqlgraph.EdgeSpec by ent extensions or user templates.*/}}
 	{{- with $tmpls := matchTemplate "dialect/sql/defedge/spec/*" }}
 		{{- range $tmpl := $tmpls }}

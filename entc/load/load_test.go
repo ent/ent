@@ -5,7 +5,12 @@
 package load
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"entgo.io/ent/schema/field"
 
@@ -22,6 +27,37 @@ func TestLoad(t *testing.T) {
 	require.Equal(t, "Group", spec.Schemas[0].Name, "ordered alphabetically")
 	require.Equal(t, "Tag", spec.Schemas[1].Name)
 	require.Equal(t, "User", spec.Schemas[2].Name)
+}
+
+func TestLoadLegacyMethods(t *testing.T) {
+	// The schema must sort before the registrar to exercise the initialization
+	// dependency, not just the relative order of the two package paths.
+	const module = "aaa.test/ent-loader-probe"
+	root, err := filepath.Abs("../..")
+	require.NoError(t, err)
+	probe, err := os.ReadFile("testdata/methods/probe.go")
+	require.NoError(t, err)
+	sums, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	require.NoError(t, err)
+	t.Setenv("GOWORK", "off")
+	t.Chdir(t.TempDir())
+	mod := fmt.Sprintf("module %s\n\ngo 1.26.0\n\nrequire entgo.io/ent v0.0.0\nreplace entgo.io/ent => %q\n", module, filepath.ToSlash(root))
+	require.NoError(t, os.WriteFile("go.mod", []byte(mod), 0600))
+	require.NoError(t, os.WriteFile("go.sum", sums, 0600))
+	require.NoError(t, os.WriteFile("probe.go", probe, 0600))
+	spec, err := (&Config{Path: ".", BuildFlags: []string{"-mod=mod"}}).Load()
+	require.NoError(t, err)
+	require.Equal(t, module, spec.PkgPath)
+	require.Len(t, spec.Schemas, 1)
+	require.Len(t, spec.Schemas[0].Fields, 1)
+	info := spec.Schemas[0].Fields[0].Info
+	r := info.RType
+	require.Len(t, r.Methods, 4)
+	require.Equal(t, []*field.RType{{Ident: "[]string", Kind: reflect.Slice}}, r.Methods["Slice"].In)
+	require.Equal(t, []*field.RType{{Ident: "*time.Time", Kind: reflect.Ptr}}, r.Methods["Pointer"].In)
+	require.True(t, r.Implements(reflect.TypeFor[interface{ Slice([]int) }]()))
+	require.False(t, r.Implements(reflect.TypeFor[interface{ Pointer(*time.Time) }]()))
+	require.True(t, info.ValueScanner())
 }
 
 func TestLoadWrongPath(t *testing.T) {

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"entgo.io/ent/internal/schematype"
 )
 
 // A Type represents a field type.
@@ -199,9 +201,23 @@ type RType struct {
 	Ident   string // reflect.Type.String
 	Kind    reflect.Kind
 	PkgPath string
+	// Methods is populated by the schema loader, not by application builders.
 	Methods map[string]struct{ In, Out []*RType }
 	// Used only for in-package checks.
 	rtype reflect.Type
+}
+
+func init() {
+	schematype.WithMethods = func(v any) any {
+		info := v.(*TypeInfo)
+		if info == nil || info.RType == nil || info.RType.rtype == nil || info.RType.Methods != nil {
+			return info
+		}
+		copyInfo, copyType := *info, *info.RType
+		copyType.Methods = methods(copyType.rtype)
+		copyInfo.RType = &copyType
+		return &copyInfo
+	}
 }
 
 // TypeEqual reports if the underlying type is equal to the RType (after pointer indirections).
@@ -223,30 +239,46 @@ func (r *RType) IsPtr() bool {
 	return r != nil && r.Kind == reflect.Ptr
 }
 
-// Implements reports whether the RType ~implements the given interface type.
+// Implements reports whether the Go type implements typ. For a non-pointer
+// Go type it checks the pointer method set. Outside generation, a descriptor
+// without a live Go type implements only the empty interface, regardless of
+// Methods. During generation the check uses the serialized method signatures.
 func (r *RType) Implements(typ reflect.Type) bool {
 	if r == nil {
 		return false
 	}
-	n := typ.NumMethod()
-	for i := 0; i < n; i++ {
-		m0 := typ.Method(i)
-		m1, ok := r.Methods[m0.Name]
-		if !ok || len(m1.In) != m0.Type.NumIn() || len(m1.Out) != m0.Type.NumOut() {
-			return false
+	if match := schematype.Generator.Implements; match != nil {
+		set := r.Methods
+		if set == nil && r.rtype != nil && !schematype.Generator.Record {
+			set = methods(r.rtype)
 		}
-		in := m0.Type.NumIn()
-		for j := 0; j < in; j++ {
-			if !m1.In[j].TypeEqual(m0.Type.In(j)) {
+		return match(typ, func(m0 reflect.Method) bool {
+			m1, ok := set[m0.Name]
+			if !ok || len(m1.In) != m0.Type.NumIn() || len(m1.Out) != m0.Type.NumOut() {
 				return false
 			}
-		}
-		out := m0.Type.NumOut()
-		for j := 0; j < out; j++ {
-			if !m1.Out[j].TypeEqual(m0.Type.Out(j)) {
-				return false
+			for j := range m1.In {
+				if !m1.In[j].TypeEqual(m0.Type.In(j)) {
+					return false
+				}
 			}
-		}
+			for j := range m1.Out {
+				if !m1.Out[j].TypeEqual(m0.Type.Out(j)) {
+					return false
+				}
+			}
+			return true
+		})
 	}
-	return true
+	if typ.Kind() != reflect.Interface {
+		return false
+	}
+	if r.rtype == nil {
+		return typ.NumMethod() == 0
+	}
+	t := r.rtype
+	if t.Kind() != reflect.Ptr {
+		t = reflect.PtrTo(t)
+	}
+	return t.Implements(typ)
 }

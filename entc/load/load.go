@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/internal/schematype"
 
 	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/go/packages"
@@ -70,13 +71,19 @@ func (c *Config) Load() (*SchemaSpec, error) {
 	if len(c.Names) == 0 {
 		return nil, fmt.Errorf("entc/load: no schema found in: %s", c.Path)
 	}
+	registrar, err := methodRegistrar(c.BuildFlags)
+	if err != nil {
+		return nil, fmt.Errorf("entc/load: locate method recorder: %w", err)
+	}
 	var b bytes.Buffer
 	err = buildTmpl.ExecuteTemplate(&b, "main", struct {
 		*Config
-		Package string
+		Package   string
+		Registrar string
 	}{
-		Config:  c,
-		Package: spec.PkgPath,
+		Config:    c,
+		Package:   spec.PkgPath,
+		Registrar: registrar,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("entc/load: execute template: %w", err)
@@ -93,9 +100,9 @@ func (c *Config) Load() (*SchemaSpec, error) {
 		return nil, fmt.Errorf("entc/load: write file %s: %w", target, err)
 	}
 	defer os.RemoveAll(".entc")
-	out, err := gorun(target, c.BuildFlags)
+	out, err := gocmd("run", c.BuildFlags, registrar != "", target)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("entc/load: %w", err)
 	}
 	for _, line := range strings.Split(out, "\n") {
 		schema, err := UnmarshalSchema([]byte(line))
@@ -325,27 +332,45 @@ func filename(pkg string) string {
 	return fmt.Sprintf("entc_%s_%d", name, time.Now().Unix())
 }
 
-// run 'go run' command and return its output.
-func gorun(target string, buildFlags []string) (string, error) {
-	s, err := gocmd("run", target, buildFlags)
+// methodRegistrar finds the recorder in the schema's build context, not in the
+// generator's. Older versions of field record methods without a registrar.
+func methodRegistrar(buildFlags []string) (string, error) {
+	const (
+		registrar = "entgo.io/ent/entc/load/legacymethods"
+		registry  = "entgo.io/ent/internal/schematype"
+	)
+	flags := slices.Concat(buildFlags, []string{"-find", "-e", "-f", "{{if .Dir}}{{.ImportPath}}{{end}}"})
+	out, err := gocmd("list", flags, false, registrar, registry)
 	if err != nil {
-		return "", fmt.Errorf("entc/load: %s", err)
+		return "", err
 	}
-	return s, nil
+	pkgs := strings.Fields(out)
+	if slices.Contains(pkgs, registrar) {
+		return registrar, nil
+	}
+	// The runtime registry is vendored with schema/field even when the
+	// generator packages are not. This version cannot record methods alone.
+	if slices.Contains(pkgs, registry) {
+		return "", fmt.Errorf("%s is unavailable, but the schema's ent version requires it; run generation with GOFLAGS=-mod=mod or add entgo.io/ent/cmd/ent as a Go tool and rerun go mod vendor", registrar)
+	}
+	return "", nil
 }
 
 // golist checks if 'go list' can be executed on the given target.
 func golist(target string, buildFlags []string) error {
-	_, err := gocmd("list", target, buildFlags)
+	_, err := gocmd("list", buildFlags, false, target)
 	return err
 }
 
 // goCmd runs a go command and returns its output.
-func gocmd(command, target string, buildFlags []string) (string, error) {
+func gocmd(command string, buildFlags []string, recordMethods bool, targets ...string) (string, error) {
 	args := []string{command}
 	args = append(args, buildFlags...)
-	args = append(args, target)
+	args = append(args, targets...)
 	cmd := exec.Command("go", args...)
+	if recordMethods {
+		cmd.Env = append(cmd.Environ(), schematype.LoaderEnv+"=1")
+	}
 	stderr := bytes.NewBuffer(nil)
 	stdout := bytes.NewBuffer(nil)
 	cmd.Stderr = stderr

@@ -55,12 +55,18 @@ import (
 	"context"
 	"log"
 
+	{{- if eq $.Storage.Name "sql" }}
+	"entgo.io/ent"
+	{{- end }}
 	"{{ $.Config.Package }}/migrate"
 	{{ range $n := $.Nodes }}
 		{{ $n.PackageAlias }} "{{ $n.Config.Package }}/{{ $n.PackageDir }}"
 	{{- end }}
 	{{- range $dep := $deps }}
 		{{ $dep.Type.PkgName }} "{{ $dep.Type.PkgPath }}"
+	{{- end }}
+	{{- if ne $.Storage.Name "sql" }}
+	"entgo.io/ent"
 	{{- end }}
 	"entgo.io/ent/dialect"
 	{{- $hasBlobNodes := false }}{{ $blobSupported := hasTemplate (printf "dialect/%s/model/fields" $.Storage) }}{{ if $blobSupported }}{{ range $n := $.Nodes }}{{ if $n.HasBlobFields }}{{ $hasBlobNodes = true }}{{ end }}{{ end }}{{ end }}
@@ -350,7 +356,11 @@ func (c *{{ $client }}) Intercept(interceptors ...Interceptor) {
 // Create returns a builder for creating a {{ $n.Name }} entity.
 func (c *{{ $client }}) Create() *{{ $n.CreateName }} {
 	mutation := new{{ $n.MutationName }}(c.config, OpCreate)
+	{{- if and $.Config.GenericBuilders (eq $.Storage.Name "sql") }}
+	return new{{ $n.CreateName }}(c.config, mutation, c.Hooks())
+	{{- else }}
 	return &{{ $n.CreateName }}{config: c.config, hooks: c.Hooks(), mutation: mutation}
+	{{- end }}
 }
 
 // CreateBulk returns a builder for creating a bulk of {{ $n.Name }} entities.
@@ -505,7 +515,11 @@ func (c *{{ $client }}) Interceptors() []Interceptor {
 func (c *{{ $client }}) mutate(ctx context.Context, m *{{ $n.MutationName }}) (Value, error) {
 	switch m.Op() {
 	case OpCreate:
+		{{- if and $.Config.GenericBuilders (eq $.Storage.Name "sql") }}
+		return new{{ $n.CreateName }}(c.config, m, c.Hooks()).Save(ctx)
+		{{- else }}
 		return (&{{ $n.CreateName }}{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+		{{- end }}
 	case OpUpdate:
 		return (&{{ $n.UpdateName }}{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
 	case OpUpdateOne:

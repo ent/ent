@@ -1,0 +1,73 @@
+package smoke
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"entgo.io/ent/entrt/spike/fn"
+	"entgo.io/ent/examples/bench_fn/ent"
+	"entgo.io/ent/examples/bench_fn/ent/t000s"
+	"entgo.io/ent/examples/bench_fn/ent/t001s"
+	"entgo.io/ent/examples/bench_fn/ent/t003s"
+	_ "github.com/mattn/go-sqlite3"
+)
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func setup(b *testing.B, rows int) *ent.Client {
+	b.Helper()
+	ctx := context.Background()
+	c := must(ent.Open("sqlite3", fmt.Sprintf("file:%s%d?mode=memory&cache=shared&_fk=1", b.Name(), rows)))
+	if err := c.Schema.Create(ctx); err != nil {
+		b.Fatal(err)
+	}
+	now := time.Unix(1, 0)
+	parent := must(fn.Create(ctx, c, t000s.Schema, fn.Set(t000s.Age, 1), fn.Set(t000s.Score, 1.5), fn.Set(t000s.Active, true), fn.Set(t000s.CreatedAt, now), fn.Set(t000s.City, "a"), fn.Set(t000s.Zip, "z"), fn.Set(t000s.Rank, 1)))
+	for i := 0; i < rows; i++ {
+		must(fn.Create(ctx, c, t001s.Schema, fn.Set(t001s.Name, fmt.Sprint("kid", i)), fn.Set(t001s.Age, i), fn.Set(t001s.Score, 2), fn.Set(t001s.Active, true), fn.Set(t001s.CreatedAt, now), fn.Set(t001s.City, "a"), fn.Set(t001s.Zip, "z"), fn.Set(t001s.Rank, i), fn.Link(t001s.Parent, parent)))
+	}
+	return c
+}
+
+func BenchmarkQueryAll(b *testing.B) {
+	c := setup(b, 5000)
+	defer c.Close()
+	ctx := context.Background()
+	b.ResetTimer()
+	for range b.N {
+		if n := len(must(fn.All(ctx, fn.From(c, t001s.Schema)))); n != 5000 {
+			b.Fatal(n)
+		}
+	}
+}
+
+func BenchmarkQueryWithEdges(b *testing.B) {
+	c := setup(b, 5000)
+	defer c.Close()
+	ctx := context.Background()
+	b.ResetTimer()
+	for range b.N {
+		p := must(fn.Only(ctx, fn.From(c, t000s.Schema, fn.With(t000s.Kids, fn.With(t001s.Parent)))))
+		if n := len(p.Edges.Kids); n != 5000 {
+			b.Fatal(n)
+		}
+	}
+}
+
+func BenchmarkCreateUpdate(b *testing.B) {
+	c := setup(b, 1)
+	defer c.Close()
+	ctx := context.Background()
+	b.ResetTimer()
+	for i := range b.N {
+		n := must(fn.Create(ctx, c, t003s.Schema, fn.Set(t003s.Age, i), fn.Set(t003s.Score, 2), fn.Set(t003s.Active, true), fn.Set(t003s.CreatedAt, time.Unix(1, 0)), fn.Set(t003s.City, "a"), fn.Set(t003s.Zip, "z"), fn.Set(t003s.Rank, i)))
+		must(fn.UpdateOne(ctx, c, t003s.Schema, n, fn.Add(t003s.Age, 1), fn.Set(t003s.City, "b")))
+	}
+}

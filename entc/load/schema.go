@@ -131,7 +131,7 @@ func NewField(fd *field.Descriptor) (*Field, error) {
 	}
 	sf := &Field{
 		Name:             fd.Name,
-		Info:             fd.Info,
+		Info:             fieldInfo(fd.Info),
 		ValueScanner:     fd.ValueScanner != nil,
 		Tag:              fd.Tag,
 		Enums:            fd.Enums,

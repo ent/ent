@@ -1,0 +1,188 @@
+{{/*
+Copyright 2019-present Facebook Inc. All rights reserved.
+This source code is licensed under the Apache 2.0 license found
+in the LICENSE file in the root directory of this source tree.
+*/}}
+
+{{ define "base" }}
+{{ template "header" . }}
+
+import (
+	"fmt"
+	"log"
+
+	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/entrt"
+	"{{ .Package }}/migrate"
+)
+
+type config = entrt.Config
+
+type Client struct {
+	config
+	Schema *migrate.Schema
+}
+
+func Open(driverName, dataSourceName string) (*Client, error) {
+	switch driverName {
+	case dialect.MySQL, dialect.Postgres, dialect.SQLite:
+		drv, err := sql.Open(driverName, dataSourceName)
+		if err != nil {
+			return nil, err
+		}
+		return NewClient(drv), nil
+	default:
+		return nil, fmt.Errorf("unsupported driver: %q", driverName)
+	}
+}
+
+func NewClient(drv dialect.Driver) *Client {
+	c := &Client{config: entrt.NewConfig(log.Println), Schema: migrate.NewSchema(drv)}
+	entrt.SetDriver(&c.config, drv)
+	return c
+}
+
+func (c *Client) Close() error { return entrt.Driver(&c.config).Close() }
+func (c *Client) RuntimeConfig() *entrt.Config { return &c.config }
+{{ end }}
+
+{{ define "model" }}
+{{ template "header" . }}
+{{ $node := printf "%sNode" .PackageDir }}
+{{ $schema := printf "%sSchema" .PackageDir }}
+{{ $pkg := .Package }}
+
+import (
+	"time"
+
+	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/entrt"
+	"entgo.io/ent/entrt/spike/fn"
+	"entgo.io/ent/schema/field"
+	"github.com/google/uuid"
+	{{- range .SiblingImports }}
+		{{ .Alias }} {{ printf "%q" .Path }}
+	{{- end }}
+)
+
+type {{ .Name }} struct {
+	config `json:"-"`
+	ID {{ .ID.Type }} {{ printf "%q" .ID.StructTag }}
+	{{- range .Fields }}
+		{{ .StructField }} {{ if .NillableValue }}*{{ end }}{{ .Type }} {{ printf "%q" .StructTag }}
+	{{- end }}
+	{{- with .Edges }}
+		Edges {{ $.Name }}Edges `json:"edges"`
+	{{- end }}
+	{{- range .UnexportedForeignKeys }}
+		{{ .StructField }} *{{ .Field.Type }}
+	{{- end }}
+	selectValues sql.SelectValues
+}
+
+{{ with .Edges }}
+type {{ $.Name }}Edges struct {
+	{{- range . }}
+		{{ .StructField }} {{ if not .Unique }}[]{{ end }}*{{ .Type.Name }} {{ printf "%q" .StructTag }}
+	{{- end }}
+	loadedTypes [{{ len . }}]bool
+}
+{{ end }}
+
+func new{{ .Name }}(c *config) *{{ .Name }} { return &{{ .Name }}{config: *c} }
+
+var {{ $node }} = &entrt.Node{
+	Type: {{ printf "%q" .Name }}, Label: {{ $pkg }}.Label, Table: {{ $pkg }}.Table,
+	ID: entrt.F({{ $pkg }}.{{ .ID.Constant }}, field.{{ .ID.Type.ConstName }}, func(n *{{ .Name }}) *{{ .ID.Type }} { return &n.ID }
+		{{- if and (fnUUIDID .) .ID.DefaultFunc }}, func(f *entrt.Field) { f.Default = func() any { return {{ $pkg }}.{{ .ID.DefaultName }}() } }{{ end }}),
+	{{- with .Fields }}
+		Fields: []*entrt.Field{
+		{{- range . }}
+			entrt.{{ if .NillableValue }}FN{{ else }}F{{ end }}({{ $pkg }}.{{ .Constant }}, field.{{ .Type.ConstName }},
+				func(n *{{ $.Name }}) {{ if .NillableValue }}*{{ end }}*{{ .Type }} { return &n.{{ .StructField }} },
+				{{- if .Optional }} entrt.Optional(),{{ end }}
+				{{- if .DefaultFunc }} func(f *entrt.Field) { f.Default = func() any { return {{ $pkg }}.{{ .DefaultName }}() } },
+				{{- else if .Default }} entrt.Default(&{{ $pkg }}.{{ .DefaultName }}),{{ end }}
+				{{- if .Validators }} entrt.Validator(&{{ $pkg }}.{{ .Validator }}),{{ end }}
+			),
+		{{- end }}
+		},
+	{{- end }}
+	{{- with .UnexportedForeignKeys }}
+		FKs: []*entrt.Field{
+		{{- range $i, $fk := . }}
+			entrt.FN({{ $pkg }}.ForeignKeys[{{ $i }}], field.{{ $fk.Field.Type.ConstName }}, func(n *{{ $.Name }}) **{{ $fk.Field.Type }} { return &n.{{ $fk.StructField }} }),
+		{{- end }}
+		},
+	{{- end }}
+	New: func(c *config) any { return new{{ .Name }}(c) },
+	{{- if .Edges }}
+		Loaded: func(n any) []bool { return n.(*{{ .Name }}).Edges.loadedTypes[:] },
+	{{- else }}
+		Loaded: func(any) []bool { return nil },
+	{{- end }}
+	Selected: func(n any) *sql.SelectValues { return &n.(*{{ .Name }}).selectValues },
+}
+
+func (n *{{ .Name }}) String() string { return {{ $node }}.String(n) }
+
+var {{ $schema }} fn.Schema[*{{ .Name }}, {{ .ID.Type }}]
+
+// {{ (fnHandles .).Binding }} binds the generated sibling handle package to the root descriptors.
+func {{ (fnHandles .).Binding }}() (
+	fn.Schema[*{{ .Name }}, {{ .ID.Type }}],
+	fn.Field[*{{ .Name }}, {{ .ID.Type }}],
+	{{- range .Fields }}
+		fn.Field[*{{ $.Name }}, {{ .Type }}],
+	{{- end }}
+	{{- range .Edges }}
+		fn.Edge[*{{ $.Name }}, *{{ .Type.Name }}, {{ .Type.ID.Type }}],
+	{{- end }}
+) {
+	return {{ $schema }}, fn.FieldOf[*{{ .Name }}, {{ .ID.Type }}]({{ $node }}, {{ $pkg }}.{{ .ID.Constant }})
+	{{- range .Fields }},
+		fn.FieldOf[*{{ $.Name }}, {{ .Type }}]({{ $node }}, {{ $pkg }}.{{ .Constant }})
+	{{- end }}
+	{{- range .Edges }},
+		fn.EdgeOf[*{{ $.Name }}, *{{ .Type.Name }}, {{ .Type.ID.Type }}]({{ $node }}, {{ .Type.PackageDir }}Node, new{{ .Type.Name }}, {{ $pkg }}.{{ .Constant }}, {{ .Unique }})
+	{{- end }}
+}
+
+func init() {
+	{{ $node }}.Bind(
+	{{- range .Edges }}
+		entrt.{{ if .Unique }}One{{ else }}Many{{ end }}(entrt.Edge{
+			Name: {{ $pkg }}.{{ .Constant }}, Rel: sqlgraph.{{ .Rel.Type }}, Inverse: {{ .IsInverse }}, Bidi: {{ .Bidi }},
+			Table: {{ $pkg }}.{{ .TableConstant }}, Target: {{ .Type.PackageDir }}Node,
+			{{- if .M2M }} Columns: {{ $pkg }}.{{ .PKConstant }},
+			{{- else }} Columns: []string{ {{ $pkg }}.{{ .ColumnConstant }} }, FK: {{ fnFK $ . }},{{ end }}
+		}, func(n *{{ $.Name }}) *{{ if not .Unique }}[]{{ end }}*{{ .Type.Name }} { return &n.Edges.{{ .StructField }} }),
+	{{- end }}
+	)
+	{{ $schema }} = fn.NewSchema[*{{ .Name }}, {{ .ID.Type }}]({{ $node }}, new{{ .Name }},
+	{{- if fnUUIDID . }}
+		entrt.MField[{{ .ID.Type }}]({{ $pkg }}.{{ .ID.Constant }}),
+	{{- end }}
+	{{- range .Fields }}
+		entrt.{{ if .Type.Numeric }}MNum{{ else }}MField{{ end }}[{{ .Type }}]({{ $pkg }}.{{ .Constant }}),
+	{{- end }}
+	{{- range .Edges }}
+		entrt.{{ if .Unique }}MUniqueEdge{{ else }}MEdge{{ end }}[{{ .Type.ID.Type }}]({{ $pkg }}.{{ .Constant }}),
+	{{- end }}
+	)
+}
+{{ end }}
+
+{{ define "helper/fn/handles" }}
+// Code generated by ent, DO NOT EDIT.
+
+package {{ (fnHandles .).Package }}
+
+import root "{{ .Config.Package }}"
+
+var {{ (fnHandles .).Schema }}, ID
+	{{- range .Fields }}, {{ .StructField }}{{ end }}
+	{{- range .Edges }}, {{ .StructField }}{{ end }} = root.{{ (fnHandles .).Binding }}()
+{{ end }}

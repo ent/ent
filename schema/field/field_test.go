@@ -938,6 +938,29 @@ func TestRType_Implements(t *testing.T) {
 	}
 }
 
+type methodProbe string
+type methodArgument struct{}
+
+func (methodProbe) Slice([]string)                           {}
+func (*methodProbe) Pointer(*methodArgument)                 {}
+func (*methodProbe) Scan(interface{ String() string }) error { return nil }
+func (methodProbe) Value() (driver.Value, error)             { return nil, nil }
+
+func TestRType_RuntimeMethods(t *testing.T) {
+	d := field.String("probe").GoType(methodProbe("")).Descriptor()
+	require.NoError(t, d.Err)
+	r := d.Info.RType
+	require.Nil(t, r.Methods)
+	assert.False(t, r.Implements(reflect.TypeFor[interface{ Slice([]int) }]()))
+	assert.True(t, r.Implements(reflect.TypeFor[interface{ Pointer(*methodArgument) }]()))
+	assert.False(t, d.Info.ValueScanner())
+	assert.True(t, d.Info.Valuer())
+	detached := &field.RType{Methods: map[string]struct{ In, Out []*field.RType }{"Example": {}}}
+	assert.False(t, detached.Implements(reflect.TypeFor[interface{ Example() }]()))
+	assert.True(t, detached.Implements(reflect.TypeFor[any]()))
+	assert.False(t, (*field.RType)(nil).Implements(reflect.TypeFor[any]()))
+}
+
 func TestTypeString(t *testing.T) {
 	typ := field.TypeBool
 	assert.Equal(t, "bool", typ.String())

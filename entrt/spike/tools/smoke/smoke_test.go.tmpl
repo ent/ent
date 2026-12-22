@@ -1,0 +1,41 @@
+package smoke
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"entgo.io/ent/examples/bench_spike/ent"
+	"entgo.io/ent/examples/bench_spike/ent/t001"
+	_ "github.com/mattn/go-sqlite3"
+)
+
+func TestSmoke(t *testing.T) {
+	ctx := context.Background()
+	client, err := ent.Open("sqlite3", "file:smoke?mode=memory&cache=shared&_fk=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Schema.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1, 0)
+	p := client.T000.Create().SetAge(1).SetScore(1.5).SetActive(true).SetCreatedAt(now).SetCity("a").SetZip("z").SetRank(1).SaveX(ctx)
+	pal := client.T002.Create().SetName("pal").SetAge(1).SetScore(1).SetActive(false).SetCreatedAt(now).SetCity("a").SetZip("z").SetRank(1).AddFans(p).SaveX(ctx)
+	for i := 0; i < 3; i++ {
+		client.T001.Create().SetName(fmt.Sprint("kid", i)).SetAge(i).SetScore(2).SetActive(true).SetCreatedAt(now).SetCity("a").SetZip("z").SetRank(i).SetParent(p).SaveX(ctx)
+	}
+	got := client.T000.Query().WithKids(func(q *ent.T001Query) { q.Order(t001.ByName()).WithParent() }).WithPals().OnlyX(ctx)
+	if got.Name != "unknown" || got.Score != 1.5 || !got.Active || len(got.Edges.Kids) != 3 || got.Edges.Kids[2].Name != "kid2" ||
+		got.Edges.Kids[0].Edges.Parent.ID != p.ID || len(got.Edges.Pals) != 1 || got.Edges.Pals[0].ID != pal.ID {
+		t.Fatalf("unexpected: %v %v", got, got.Edges)
+	}
+	if n := client.T001.Update().Where(t001.HasParent()).AddRank(10).SaveX(ctx); n != 3 {
+		t.Fatal(n)
+	}
+	if s := client.T001.Query().Aggregate(ent.Sum(t001.FieldRank)).IntX(ctx); s != 33 {
+		t.Fatal(s)
+	}
+}

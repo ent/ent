@@ -58,6 +58,10 @@ type (
 		// Storage configuration for the codegen. Defaults to sql.
 		Storage *Storage
 
+		// GenericBuilders enables shared runtime bodies for SQL query builders.
+		// The generated fluent API is unchanged. Defaults to false.
+		GenericBuilders bool
+
 		// IDType specifies the type of the id field in the codegen.
 		// The supported types are string and int, which also the default.
 		IDType *field.TypeInfo

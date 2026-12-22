@@ -6,7 +6,15 @@ in the LICENSE file in the root directory of this source tree.
 
 {{/* gotype: entgo.io/ent/entc/gen.Type */}}
 
-{{ define "mutation" }}
+{{ define "mutation" -}}
+	{{- if and $.Config.GenericBuilders (eq $.Storage.Name "sql") (not $.HasBlobFields) (not (matchTemplate "mutation/fields/*")) -}}
+		{{- template "mutation/shell" $ -}}
+	{{- else -}}
+		{{- template "mutation/stock" $ -}}
+	{{- end -}}
+{{- end }}
+
+{{ define "mutation/stock" }}
 
 {{- with extend $ "Package" $.Package -}}
 	{{ template "header" . }}

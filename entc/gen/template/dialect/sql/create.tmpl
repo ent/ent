@@ -11,7 +11,25 @@ in the LICENSE file in the root directory of this source tree.
 {{ $receiver := $.Scope.Receiver }}
 {{ $mutation := print $receiver ".mutation"  }}
 {{ $pkg := base $.Config.Package }}
+{{ $shared := and $.Config.GenericBuilders (not $.HasBlobFields) }}
 
+{{ if $shared }}
+func ({{ $receiver }} *{{ $builder }}) sqlSave(ctx context.Context) (*{{ $.Name }}, error) {
+	return entCreateRuntime.SQLCreateNode(ctx, {{ $receiver }}.driver, {{ $receiver }}.check,
+		{{- if $.HasValueScanner }}
+		{{ $receiver }}.createSpec,
+		{{- else }}
+		func() (*{{ $.Name }}, *sqlgraph.CreateSpec, error) {
+			node, spec := {{ $receiver }}.createSpec()
+			return node, spec, nil
+		},
+		{{- end }}
+		{{ $receiver }}.finishCreate, wrapCreateConstraint,
+	)
+}
+
+func ({{ $receiver }} *{{ $builder }}) finishCreate(_node *{{ $.Name }}, _spec *sqlgraph.CreateSpec) (*{{ $.Name }}, error) {
+{{- else }}
 func ({{ $receiver }} *{{ $builder }}) sqlSave(ctx context.Context) (*{{ $.Name }}, error) {
 	if err := {{ $receiver }}.check(); err != nil {
 		return nil, err
@@ -123,6 +141,7 @@ func ({{ $receiver }} *{{ $builder }}) sqlSave(ctx context.Context) (*{{ $.Name 
 		txd.mu.Unlock()
 	}
 	{{- end }}
+	{{- end }}
 	{{- if $.HasCompositeID }}
 	{{- else if or $.ID.HasValueScanner $.ID.Type.ValueScanner (not $.ID.Type.Numeric) }}
 		if _spec.ID.Value != nil {
@@ -202,6 +221,10 @@ func ({{ $receiver }} *{{ $builder }}) createSpec() (*{{ $.Name }}, *sqlgraph.Cr
 	{{- end }}
 	{{- range $f := $.MutationFields }}
 		{{- if $f.IsBlobNoColumn }}{{ continue }}{{ end }}
+		{{- if and $.Config.GenericBuilders (not $f.HasValueScanner) }}
+			entCreateRuntime.SQLCreate{{ if $f.NillableValue }}Nillable{{ end }}Field(_spec, {{ $.Package }}.{{ $f.Constant }}, field.{{ $f.Type.ConstName }}, &_node.{{ $f.StructField }}, {{ $mutation }}.{{ $f.MutationGet }})
+			{{- continue }}
+		{{- end }}
 		if value, ok := {{ $mutation }}.{{ $f.MutationGet }}(); ok {
 			{{- if $f.HasValueScanner }}
 				vv, err := {{ $f.ValueFunc }}(value)
@@ -217,7 +240,7 @@ func ({{ $receiver }} *{{ $builder }}) createSpec() (*{{ $.Name }}, *sqlgraph.Cr
 	{{- end }}
 	{{- range $e := $.EdgesWithID }}
 		if nodes := {{ $mutation }}.{{ $e.StructField }}IDs(); len(nodes) > 0 {
-			{{- with extend $ "Edge" $e "Nodes" true "Zero" "nil" }}
+			{{- with extend $ "Edge" $e "Nodes" true "Zero" "nil" "SharedCreate" $.Config.GenericBuilders }}
 				{{ template "dialect/sql/defedge" . }}{{/* defined in sql/update.tmpl */}}
 			{{- end }}
 			{{- if $e.OwnFK }}
@@ -261,6 +284,12 @@ func ({{ $receiver }} *{{ $builder }}) createSpec() (*{{ $.Name }}, *sqlgraph.Cr
 {{ $builder := pascal $.Scope.Builder }}
 {{ $receiver := $.Scope.Receiver }}
 {{ $pkg := base $.Config.Package }}
+{{- $shared := and $.Config.GenericBuilders (not $.HasBlobFields) }}
+{{- range $tmpl := matchTemplate "dialect/sql/create_bulk/spec/*" }}
+	{{- if ne $tmpl "dialect/sql/create_bulk/spec/upsert" }}
+		{{- $shared = false }}
+	{{- end }}
+{{- end }}
 
 // Save creates the {{ $.Name }} entities in the database.
 func ({{ $receiver }} *{{ $builder }}) Save(ctx context.Context) ([]*{{ $.Name }}, error) {
@@ -268,6 +297,9 @@ func ({{ $receiver }} *{{ $builder }}) Save(ctx context.Context) ([]*{{ $.Name }
 	if {{ $receiver }}.err != nil {
 		return nil, {{ $receiver }}.err
 	}
+	{{- if $shared }}
+		{{- template "dialect/sql/create_bulk/shared" $ }}
+	{{- else }}
 	specs := make([]*sqlgraph.CreateSpec, len({{ $receiver }}.builders))
 	nodes := make([]*{{ $.Name }}, len({{ $receiver }}.builders))
 	mutators := make([]Mutator, len({{ $receiver }}.builders))
@@ -412,43 +444,13 @@ func ({{ $receiver }} *{{ $builder }}) Save(ctx context.Context) ([]*{{ $.Name }
 				if err != nil {
 					return nil, err
 				}
-				{{- if $.HasOneFieldID }}
-					mutation.{{ $.ID.BuilderField }} = &nodes[i].{{ $.ID.StructField }}
-					{{- if and (or $.ID.IsString $.ID.IsUUID $.ID.IsBytes $.ID.IsOther) (not $.ID.HasValueScanner) }}
-						{{- /* Do nothing, because these 4 types must be supplied by the user. */ -}}
-					{{- else if $.ID.HasValueScanner }}
-						if specs[i].ID.Value != nil {
-							sv, ok := specs[i].ID.Value.(field.ValueScanner)
-							if !ok {
-								sv = {{ $.ID.ScanValueFunc }}()
-								if err := sv.Scan(specs[i].ID.Value); err != nil {
-									return nil, err
-								}
-							}
-							if id, err := {{ $.ID.FromValueFunc }}(sv); err != nil {
-								return nil, err
-							} else {
-								nodes[i].ID = id
-							}
-						}
-					{{- else if or $.ID.Type.ValueScanner }}
-						if specs[i].ID.Value != nil {
-							if err := nodes[i].ID.Scan(specs[i].ID.Value); err != nil {
-								return nil, err
-							}
-						}
-					{{- else }}
-						if specs[i].ID.Value != nil {{ if $.ID.UserDefined }}&& nodes[i].ID == 0{{ end }} {
-							id := specs[i].ID.Value.(int64)
-							nodes[i].ID = {{ $.ID.Type }}(id)
-						}
-					{{- end }}
+				{{- with extend $ "Mutation" "mutation" "Node" "nodes[i]" "Spec" "specs[i]" "ErrorResult" "nil, err" }}
+					{{- template "dialect/sql/create_bulk/finish" . }}
 				{{- end }}
-				mutation.done = true
 				return nodes[i], nil
 			})
-			for i := len(builder.hooks) - 1; i >= 0; i-- {
-				mut = builder.hooks[i](mut)
+			for i := len(builder.hooks{{ if $.Config.GenericBuilders }}.Hooks{{ end }}) - 1; i >= 0; i-- {
+				mut = builder.hooks{{ if $.Config.GenericBuilders }}.Hooks{{ end }}[i](mut)
 			}
 			mutators[i] = mut
 		}(i, ctx)
@@ -459,6 +461,7 @@ func ({{ $receiver }} *{{ $builder }}) Save(ctx context.Context) ([]*{{ $.Name }
 		}
 	}
 	return nodes, nil
+	{{- end }}
 }
 
 // SaveX is like Save, but panics if an error occurs.
@@ -490,3 +493,85 @@ func ({{ $receiver }} *{{ $builder }}) ExecX(ctx context.Context) {
 	{{- end }}
 {{- end }}
 {{ end }}
+
+{{ define "dialect/sql/create_bulk/shared" -}}
+{{- $receiver := $.Scope.Receiver -}}
+{{- $create := $.CreateName -}}
+{{- $mutation := $.MutationName }}
+	return entCreateRuntime.SQLCreateBulk(ctx, {{ $receiver }}.builders,
+		func(b *{{ $create }}) []Hook {
+			{{- if $.HasDefault }}
+				b.defaults()
+			{{- end }}
+			return b.hooks
+		},
+		(*{{ $create }}).Mutation,
+		func(b *{{ $create }}, m *{{ $mutation }}) (*{{ $.Name }}, *sqlgraph.CreateSpec, error) {
+			if err := b.check(); err != nil {
+				return nil, nil, err
+			}
+			b.mutation = m
+			{{- if $.HasValueScanner }}
+				return b.createSpec()
+			{{- else }}
+				n, spec := b.createSpec()
+				return n, spec, nil
+			{{- end }}
+		},
+		func(m *{{ $mutation }}, n *{{ $.Name }}, spec *sqlgraph.CreateSpec) error {
+			{{- with extend $ "Mutation" "m" "Node" "n" "Spec" "spec" "ErrorResult" "err" }}
+				{{- template "dialect/sql/create_bulk/finish" . }}
+			{{- end }}
+			return nil
+		},
+		func(ctx context.Context, specs []*sqlgraph.CreateSpec) error {
+			spec := &sqlgraph.BatchCreateSpec{Nodes: specs}
+			{{- template "dialect/sql/create_bulk/spec/upsert" $ }}
+			err := sqlgraph.BatchCreate(ctx, {{ $receiver }}.driver, spec)
+			if sqlgraph.IsConstraintError(err) {
+				return &ConstraintError{msg: err.Error(), wrap: err}
+			}
+			return err
+		},
+	)
+{{- end }}
+
+{{ define "dialect/sql/create_bulk/finish" }}
+	{{- $mutation := $.Scope.Mutation }}
+	{{- $node := $.Scope.Node }}
+	{{- $spec := $.Scope.Spec }}
+	{{- $err := $.Scope.ErrorResult }}
+	{{- if $.HasOneFieldID }}
+		{{ $mutation }}.{{ $.ID.BuilderField }} = &{{ $node }}.{{ $.ID.StructField }}
+		{{- if and (or $.ID.IsString $.ID.IsUUID $.ID.IsBytes $.ID.IsOther) (not $.ID.HasValueScanner) }}
+			{{- /* The ID was provided in the create spec. */}}
+		{{- else if $.ID.HasValueScanner }}
+			if {{ $spec }}.ID.Value != nil {
+				sv, ok := {{ $spec }}.ID.Value.(field.ValueScanner)
+				if !ok {
+					sv = {{ $.ID.ScanValueFunc }}()
+					if err := sv.Scan({{ $spec }}.ID.Value); err != nil {
+						return {{ $err }}
+					}
+				}
+				if id, err := {{ $.ID.FromValueFunc }}(sv); err != nil {
+					return {{ $err }}
+				} else {
+					{{ $node }}.ID = id
+				}
+			}
+		{{- else if $.ID.Type.ValueScanner }}
+			if {{ $spec }}.ID.Value != nil {
+				if err := {{ $node }}.ID.Scan({{ $spec }}.ID.Value); err != nil {
+					return {{ $err }}
+				}
+			}
+		{{- else }}
+			if {{ $spec }}.ID.Value != nil {{ if $.ID.UserDefined }}&& {{ $node }}.ID == 0{{ end }} {
+				id := {{ $spec }}.ID.Value.(int64)
+				{{ $node }}.ID = {{ $.ID.Type }}(id)
+			}
+		{{- end }}
+	{{- end }}
+	{{ $mutation }}.done = true
+{{- end }}
