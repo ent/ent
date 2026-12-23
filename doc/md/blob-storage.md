@@ -98,7 +98,7 @@ doc = doc.Update().
 | `UUIDKey()` | Random UUID v7 key per write. |
 | `CheckRefs()` | Verify no row still holds a key before deleting the object. Use with `HashKey`. |
 | `DualWrite(...)` | Migration mode: write to both blob storage and database column. |
-| `BlobPreferred(...)` | Replaces `DualWrite`: write only blob storage, setting the database column to `NULL`; reads still fall back to it. |
+| `BlobPreferred(...)` | Replaces `DualWrite`: write only blob storage, setting the database column to its default; reads still fall back to it. |
 | `GoType(typ)` | Override the default `[]byte` Go type. |
 | `ValueScanner(vs)` | Custom codec between Go type and raw bytes (required for non-`[]byte`/`string` GoType). |
 | `StorageKey(key)` | Override the database column name. |
@@ -207,23 +207,27 @@ field.Blob("payload").
 ```
 
 In BlobPreferred mode:
-- **Writes** go to blob storage and the key column, and set the database column to `NULL`.
-  Clearing the field sets both to `NULL`, and an update whose content-addressed key is unchanged
-  leaves the row as it is. The column is made nullable, so apply the migration before deploying
-  the change. Every version that reads the column, `DualWrite` included, then passes `NULL` to the
-  field's `ValueScanner`. One written for a required column (for example, reading
-  `sql.NullString.String` without checking `Valid`) must accept `NULL` first, in a deploy of its
-  own while still on `DualWrite`.
+- **Writes** go to blob storage and the key column, and set the database column to its default
+  (`DEFAULT`) on every insert, update and upsert. SQLite has no `DEFAULT` in `INSERT` values or
+  `UPDATE`, so there ent writes the default of the field's `entsql` annotation (`Default`,
+  `DefaultExpr` or `DefaultExprs`), or `NULL`. The `NOT NULL` column of a required field needs a
+  database default: an `entsql` default annotation sets it, except on MySQL, where ent's migration
+  sets no default on this column, so set it with a migration of your own. Clearing an optional field
+  sets both columns to `NULL`, and an update whose content-addressed key is unchanged leaves the row
+  as it is. Every version that reads the column, `DualWrite` included, then passes `NULL` or the
+  default to the field's `ValueScanner`. One that cannot decode it (for example, reading
+  `sql.NullString.String` without checking `Valid`, or decompressing an empty value) must accept it
+  first, in a deploy of its own while still on `DualWrite`.
 - **Reads** are as in DualWrite mode: blob storage for rows with a blob key, and the database
   column for the others. `Select(document.FieldPayload)`, like the entity `UpdateOne` returns for
-  a field it does not set, still reads the column alone, which is empty for rows written in this
-  mode. The field predicates on the column (such as `PayloadEQ`) are no longer generated.
+  a field it does not set, still reads the column alone, which holds `NULL` or the default for rows
+  written in this mode. The field predicates on the column (such as `PayloadEQ`) are no longer
+  generated.
 
 Deploy it once the `DualWrite` change is fully deployed: instances of the version before it read
 only the column, so they would read the rows written in this mode as empty. Going back to
 `DualWrite` reads the same values, as it reads blob storage first, but its field predicates do
-not match the rows written in this mode. For a required field, its migration restores `NOT NULL`
-on the column, which fails while rows written in this mode hold `NULL`.
+not match the rows written in this mode.
 
 This query returns a row that has no blob key but still holds a value in the column, if any is left:
 
@@ -364,7 +368,7 @@ If there is a conflict, behavior depends on the conflict action and key strategy
 The following per-field methods are generated on the upsert builder:
 
 - **`Update<Field>()`** — Sets the blob key column (and data column for DualWrite fields) to
-  the value provided on create. The data column of BlobPreferred fields is set to `NULL`.
+  the value provided on create. The data column of BlobPreferred fields is set to its default.
 - **`Clear<Field>()`** — Nulls the blob key column (and data column for DualWrite and
   BlobPreferred). Only generated for optional fields. **Note:** this does not delete the old
   blob from storage — the previously-referenced blob becomes orphaned. Use a regular Update

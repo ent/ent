@@ -13,6 +13,7 @@ import (
 	"io"
 
 	"entgo.io/ent"
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/entc/integration/ent/document"
@@ -223,6 +224,26 @@ func (_u *DocumentUpdateOne) SetReport(v *schema.DocPayload) *DocumentUpdateOne 
 // ClearReport clears the value of the "report" field.
 func (_u *DocumentUpdateOne) ClearReport() *DocumentUpdateOne {
 	_u.mutation.ClearReport()
+	return _u
+}
+
+// SetSummary sets the "summary" field.
+func (_u *DocumentUpdateOne) SetSummary(v []byte) *DocumentUpdateOne {
+	_u.mutation.SetSummary(v)
+	return _u
+}
+
+// SetNillableSummary sets the "summary" field if the given value is not nil.
+func (_u *DocumentUpdateOne) SetNillableSummary(v *[]byte) *DocumentUpdateOne {
+	if v != nil {
+		_u.SetSummary(*v)
+	}
+	return _u
+}
+
+// ClearSummary clears the value of the "summary" field.
+func (_u *DocumentUpdateOne) ClearSummary() *DocumentUpdateOne {
+	_u.mutation.ClearSummary()
 	return _u
 }
 
@@ -473,6 +494,20 @@ func (_u *DocumentUpdateOne) sqlSave(ctx context.Context) (_node *Document, err 
 			_spec.ClearField("report_key", field.TypeString)
 		})
 	}
+	if value, ok := _u.mutation.Summary(); ok {
+		_blobs.Set(document.FieldSummary, value,
+			defaultBlobKey,
+			func(k string) {
+				_spec.SetField("summary_key", field.TypeString, k)
+			},
+		)
+	}
+	if _u.mutation.SummaryCleared() {
+		_spec.ClearField(document.FieldSummary, field.TypeBytes)
+		_blobs.SetCleared(document.FieldSummary, func() {
+			_spec.ClearField("summary_key", field.TypeString)
+		})
+	}
 	_blobResult, err := _blobs.Update(ctx, &sqlgraph.BlobSpec{
 		Driver: _u.driver,
 		Table:  document.Table,
@@ -485,6 +520,7 @@ func (_u *DocumentUpdateOne) sqlSave(ctx context.Context) (_node *Document, err 
 			document.FieldDescription: "description_key",
 			document.FieldArchive:     "archive_key",
 			document.FieldReport:      "report_key",
+			document.FieldSummary:     "summary_key",
 		},
 		CheckRefs: map[string]bool{
 			document.FieldContent:    true,
@@ -499,7 +535,22 @@ func (_u *DocumentUpdateOne) sqlSave(ctx context.Context) (_node *Document, err 
 		return nil, err
 	}
 	if _blobResult.Written(document.FieldReport) {
-		_spec.ClearField(document.FieldReport, field.TypeBytes)
+		_spec.SetField(document.FieldReport, field.TypeBytes, sql.ExprFunc(func(b *sql.Builder) {
+			if b.Dialect() != dialect.SQLite {
+				b.WriteString("DEFAULT")
+				return
+			}
+			b.WriteString("NULL")
+		}))
+	}
+	if _blobResult.Written(document.FieldSummary) {
+		_spec.SetField(document.FieldSummary, field.TypeBytes, sql.ExprFunc(func(b *sql.Builder) {
+			if b.Dialect() != dialect.SQLite {
+				b.WriteString("DEFAULT")
+				return
+			}
+			b.Arg("default")
+		}))
 	}
 	_node = &Document{config: _u.config}
 	_spec.Assign = _node.assignValues
@@ -566,6 +617,9 @@ func (_u *DocumentUpdateOne) sqlSave(ctx context.Context) (_node *Document, err 
 	}
 	if value, ok := _u.mutation.Report(); ok {
 		_node.Report = value
+	}
+	if value, ok := _u.mutation.Summary(); ok {
+		_node.Summary = value
 	}
 	if err := _blobReader.Close(); err != nil {
 		return nil, err

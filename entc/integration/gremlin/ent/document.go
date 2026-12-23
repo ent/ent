@@ -31,6 +31,8 @@ type Document struct {
 	Description string `json:"description,omitempty"`
 	// Report holds the value of the "report" field.
 	Report *schema.DocPayload `json:"report,omitempty"`
+	// Summary holds the value of the "summary" field.
+	Summary []byte `json:"summary,omitempty"`
 }
 
 // FromResponse scans the gremlin response data into Document.
@@ -91,6 +93,9 @@ func (_m *Document) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("report=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Report))
+	builder.WriteString(", ")
+	builder.WriteString("summary=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Summary))
 	builder.WriteByte(')')
 	return builder.String()
 }

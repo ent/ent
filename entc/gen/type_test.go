@@ -5,8 +5,11 @@
 package gen
 
 import (
+	"strings"
 	"testing"
 
+	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/entc/load"
 	"entgo.io/ent/schema/field"
 
@@ -479,5 +482,34 @@ func TestField_BlobPreferred(t *testing.T) {
 	require.False(typ.fields["preferred"].IsBlobNoColumn())
 	for name, has := range map[string]bool{"dual": true, "preferred": false, "blob": false, "title": true} {
 		require.Equal(has, typ.fields[name].HasPredicates(), name)
+	}
+
+	// A write sets the data column to its database default, which SQLite takes from the annotation.
+	// That default is not the field's value, so creating a node still requires it.
+	annotate := func(a *entsql.Annotation) map[string]any { return map[string]any{a.Name(): a} }
+	code := func(sqlite string) string {
+		return "sql.ExprFunc(func(b *sql.Builder) {\n\t\tif b.Dialect() != dialect.SQLite {\n\t\t\tb.WriteString(\"DEFAULT\")\n\t\t\treturn\n\t\t}\n\t\t" + sqlite + "\n\t})"
+	}
+	initTemplates()
+	for _, tt := range []struct {
+		ants map[string]any
+		code string
+	}{
+		{code: code(`b.WriteString("NULL")`)},
+		{ants: annotate(&entsql.Annotation{Collation: "binary"}), code: code(`b.WriteString("NULL")`)},
+		{ants: annotate(entsql.Default("none")), code: code(`b.Arg("none")`)},
+		{ants: annotate(entsql.DefaultExpr("''")), code: code(`b.WriteString("''")`)},
+		{ants: annotate(entsql.DefaultExprs(map[string]string{dialect.MySQL: "('')"})), code: code(`b.WriteString("NULL")`)},
+		{ants: annotate(entsql.DefaultExprs(map[string]string{dialect.SQLite: "'x'"})), code: code(`b.WriteString("'x'")`)},
+	} {
+		typ, err = NewType(&Config{Package: "entc/gen", Storage: drivers[0]}, &load.Schema{Name: "Doc", Fields: []*load.Field{
+			{Name: "preferred", Info: &field.TypeInfo{Type: field.TypeBlob}, BlobPreferred: true, Annotations: tt.ants},
+		}})
+		require.NoError(err)
+		f := typ.fields["preferred"]
+		require.Equal(drivers[0].Dialects, f.RequiredFor())
+		var b strings.Builder
+		require.NoError(templates.ExecuteTemplate(&b, "dialect/sql/blob/default", f))
+		require.Equal(tt.code, b.String())
 	}
 }

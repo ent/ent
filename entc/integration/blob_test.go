@@ -62,6 +62,7 @@ func blobDir(t *testing.T) string {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "descriptions"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "archives"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "reports"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "summaries"), 0o755))
 	return dir
 }
 
@@ -87,6 +88,8 @@ func newBlobOpeners(dir string) ent.BlobOpeners {
 				return blob.OpenBucket(ctx, "file://"+filepath.Join(dir, "archives"))
 			case document.FieldReport:
 				return blob.OpenBucket(ctx, "file://"+filepath.Join(dir, "reports"))
+			case document.FieldSummary:
+				return blob.OpenBucket(ctx, "file://"+filepath.Join(dir, "summaries"))
 			default:
 				return nil, fmt.Errorf("unknown blob field: %s", field)
 			}
@@ -2618,6 +2621,76 @@ func TestBlobPreferredRollout(t *testing.T) {
 	doc.Update().ClearPayload().ExecX(ctx)
 	sync(document.FieldPayload, document.FieldReport)
 	require.Nil(t, client.Document.GetX(ctx, doc.ID).Report)
+}
+
+// BlobPreferredDefault checks, on each database, that the writes of a BlobPreferred field ("summary") set its data
+// column to its default, as an insert without it gets. SQLite gets the annotation's.
+func BlobPreferredDefault(t *testing.T, client *ent.Client) {
+	ctx := context.Background()
+	client = ent.NewClient(ent.Driver(client.Driver()), ent.WithBlobOpeners(newBlobOpeners(blobDir(t))))
+	db := client.Driver().(*entsql.Driver)
+	// Rows of an earlier run hold keys to objects of its own directory, so they are removed without blob storage.
+	q, args := entsql.Dialect(db.Dialect()).Delete(document.Table).Query()
+	_, err := db.DB().ExecContext(ctx, q, args...)
+	require.NoError(t, err)
+	column := func(id int) sql.NullString {
+		t.Helper()
+		var v []struct{ Summary sql.NullString }
+		client.Document.Query().Where(document.ID(id)).Select(document.FieldSummary).ScanX(ctx, &v)
+		require.Len(t, v, 1)
+		return v[0].Summary
+	}
+	// stale sets the data column as the previous DualWrite version would.
+	stale := func(id int) {
+		client.Document.Update().
+			Where(document.ID(id)).
+			Modify(func(u *entsql.UpdateBuilder) { u.Set(document.FieldSummary, "stale") }).
+			ExecX(ctx)
+	}
+	check := func(id int, v string) {
+		t.Helper()
+		require.Equal(t, v, string(client.Document.GetX(ctx, id).Summary))
+	}
+	create := func(name string) *ent.DocumentCreate {
+		return client.Document.Create().
+			SetName(name).
+			SetContent(bytes.NewReader([]byte("content"))).
+			SetThumbnail(bytes.NewReader([]byte("thumb"))).
+			SetAttachment([]byte("att"))
+	}
+	unset := create("unset").SaveX(ctx)
+	def := column(unset.ID)
+	if d := db.Dialect(); d == dialect.SQLite || d == dialect.Postgres {
+		require.Equal(t, sql.NullString{String: "default", Valid: true}, def)
+	}
+
+	doc := create("summary").SetSummary([]byte("v1")).SaveX(ctx)
+	check(doc.ID, "v1")
+	require.Equal(t, def, column(doc.ID))
+
+	stale(doc.ID)
+	doc.Update().SetSummary([]byte("v2")).ExecX(ctx)
+	check(doc.ID, "v2")
+	require.Equal(t, def, column(doc.ID))
+
+	// Upserts through the generated setters, and through the conflict options they stand for.
+	resolve := []entsql.ConflictOption{entsql.ConflictColumns(document.FieldName), entsql.ResolveWithNewValues()}
+	for i, upsert := range []func(*ent.DocumentCreate){
+		func(c *ent.DocumentCreate) { c.OnConflictColumns(document.FieldName).UpdateSummary().ExecX(ctx) },
+		func(c *ent.DocumentCreate) { c.OnConflictColumns(document.FieldName).UpdateNewValues().ExecX(ctx) },
+		func(c *ent.DocumentCreate) { c.OnConflict(resolve...).ExecX(ctx) },
+		func(c *ent.DocumentCreate) { client.Document.CreateBulk(c).OnConflict(resolve...).ExecX(ctx) },
+	} {
+		stale(doc.ID)
+		v := fmt.Sprintf("upsert-%d", i)
+		upsert(create("summary").SetSummary([]byte(v)))
+		check(doc.ID, v)
+		require.Equal(t, def, column(doc.ID))
+	}
+
+	doc.Update().ClearSummary().ExecX(ctx)
+	require.Equal(t, sql.NullString{}, column(doc.ID))
+	require.Nil(t, client.Document.GetX(ctx, doc.ID).Summary)
 }
 
 // reportKey returns the blob key of the "report" field, and checks that its data column is NULL.

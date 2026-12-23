@@ -35,6 +35,8 @@ const (
 	FieldArchive = "archive"
 	// FieldReport holds the string denoting the report field in the database.
 	FieldReport = "report"
+	// FieldSummary holds the string denoting the summary field in the database.
+	FieldSummary = "summary"
 )
 
 var (
