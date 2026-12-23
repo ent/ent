@@ -96,6 +96,8 @@ var (
 		{Name: "name", Type: field.TypeString, Unique: true},
 		{Name: "attachment", Type: field.TypeBytes},
 		{Name: "payload", Type: field.TypeBytes, Nullable: true, SchemaType: map[string]string{"mysql": "longblob", "postgres": "jsonb", "sqlite3": "json"}},
+		{Name: "report", Type: field.TypeBytes, Nullable: true, SchemaType: map[string]string{"mysql": "longblob", "postgres": "jsonb", "sqlite3": "json"}},
+		{Name: "summary", Type: field.TypeBytes, Nullable: true, Default: "default", SchemaType: map[string]string{"mysql": "longtext", "postgres": "text", "sqlite3": "text"}},
 		{Name: "content_key", Type: field.TypeString},
 		{Name: "thumbnail_key", Type: field.TypeString},
 		{Name: "attachment_key", Type: field.TypeString},
@@ -103,6 +105,8 @@ var (
 		{Name: "payload_key", Type: field.TypeString, Nullable: true},
 		{Name: "description_key", Type: field.TypeString, Nullable: true},
 		{Name: "archive_key", Type: field.TypeString, Nullable: true},
+		{Name: "report_key", Type: field.TypeString, Nullable: true},
+		{Name: "summary_key", Type: field.TypeString, Nullable: true},
 	}
 	// DocumentsTable holds the schema information for the "documents" table.
 	DocumentsTable = &schema.Table{

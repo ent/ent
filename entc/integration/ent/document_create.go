@@ -13,6 +13,7 @@ import (
 	"io"
 
 	"entgo.io/ent"
+	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/entc/integration/ent/document"
@@ -70,6 +71,26 @@ func (_c *DocumentCreate) SetDescription(v string) *DocumentCreate {
 func (_c *DocumentCreate) SetNillableDescription(v *string) *DocumentCreate {
 	if v != nil {
 		_c.SetDescription(*v)
+	}
+	return _c
+}
+
+// SetReport sets the "report" field.
+func (_c *DocumentCreate) SetReport(v *schema.DocPayload) *DocumentCreate {
+	_c.mutation.SetReport(v)
+	return _c
+}
+
+// SetSummary sets the "summary" field.
+func (_c *DocumentCreate) SetSummary(v []byte) *DocumentCreate {
+	_c.mutation.SetSummary(v)
+	return _c
+}
+
+// SetNillableSummary sets the "summary" field if the given value is not nil.
+func (_c *DocumentCreate) SetNillableSummary(v *[]byte) *DocumentCreate {
+	if v != nil {
+		_c.SetSummary(*v)
 	}
 	return _c
 }
@@ -242,6 +263,39 @@ func (_c *DocumentCreate) sqlSave(ctx context.Context) (*Document, error) {
 			},
 		)
 	}
+	if value, ok := _c.mutation.Report(); ok {
+		_blobDV, err := document.ValueScanner.Report.Value(value)
+		if err != nil {
+			return nil, fmt.Errorf("ent: encoding report: %w", err)
+		}
+		var _blobData []byte
+		switch v := _blobDV.(type) {
+		case []byte:
+			_blobData = v
+		case string:
+			_blobData = []byte(v)
+		default:
+			return nil, fmt.Errorf("ent: encoding report: expected []byte or string, got %T", _blobDV)
+		}
+		_blobs.Set(document.FieldReport, _blobData,
+			defaultBlobKey,
+			func(k string) {
+				_node.report_key = &k
+				_spec.SetField("report_key", field.TypeString, k)
+			},
+		)
+		_node.Report = value
+	}
+	if value, ok := _c.mutation.Summary(); ok {
+		_blobs.Set(document.FieldSummary, value,
+			defaultBlobKey,
+			func(k string) {
+				_node.summary_key = &k
+				_spec.SetField("summary_key", field.TypeString, k)
+			},
+		)
+		_node.Summary = value
+	}
 	_blobCleanup, err := _blobs.Create(ctx, &sqlgraph.BlobSpec{
 		Driver: _c.driver,
 		Table:  document.Table,
@@ -303,6 +357,26 @@ func (_c *DocumentCreate) createSpec() (*Document, *sqlgraph.CreateSpec, error) 
 		}
 		_spec.SetField(document.FieldPayload, field.TypeBytes, vv)
 		_node.Payload = value
+	}
+	if value, ok := _c.mutation.Report(); ok {
+		_spec.SetField(document.FieldReport, field.TypeBytes, sql.ExprFunc(func(b *sql.Builder) {
+			if b.Dialect() != dialect.SQLite {
+				b.WriteString("DEFAULT")
+				return
+			}
+			b.WriteString("NULL")
+		}))
+		_node.Report = value
+	}
+	if value, ok := _c.mutation.Summary(); ok {
+		_spec.SetField(document.FieldSummary, field.TypeBytes, sql.ExprFunc(func(b *sql.Builder) {
+			if b.Dialect() != dialect.SQLite {
+				b.WriteString("DEFAULT")
+				return
+			}
+			b.Arg("default")
+		}))
+		_node.Summary = value
 	}
 	return _node, _spec, nil
 }
@@ -413,6 +487,34 @@ func (u *DocumentUpsert) ClearDescription() *DocumentUpsert {
 	return u
 }
 
+// UpdateReport sets the "report" field to the value that was provided on create.
+func (u *DocumentUpsert) UpdateReport() *DocumentUpsert {
+	u.SetExcluded(document.FieldReport)
+	u.SetExcluded("report_key")
+	return u
+}
+
+// ClearReport clears the value of the "report" field.
+func (u *DocumentUpsert) ClearReport() *DocumentUpsert {
+	u.SetNull(document.FieldReport)
+	u.SetNull("report_key")
+	return u
+}
+
+// UpdateSummary sets the "summary" field to the value that was provided on create.
+func (u *DocumentUpsert) UpdateSummary() *DocumentUpsert {
+	u.SetExcluded(document.FieldSummary)
+	u.SetExcluded("summary_key")
+	return u
+}
+
+// ClearSummary clears the value of the "summary" field.
+func (u *DocumentUpsert) ClearSummary() *DocumentUpsert {
+	u.SetNull(document.FieldSummary)
+	u.SetNull("summary_key")
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -513,6 +615,34 @@ func (u *DocumentUpsertOne) UpdateDescription() *DocumentUpsertOne {
 func (u *DocumentUpsertOne) ClearDescription() *DocumentUpsertOne {
 	return u.Update(func(s *DocumentUpsert) {
 		s.ClearDescription()
+	})
+}
+
+// UpdateReport sets the "report" field to the value that was provided on create.
+func (u *DocumentUpsertOne) UpdateReport() *DocumentUpsertOne {
+	return u.Update(func(s *DocumentUpsert) {
+		s.UpdateReport()
+	})
+}
+
+// ClearReport clears the value of the "report" field.
+func (u *DocumentUpsertOne) ClearReport() *DocumentUpsertOne {
+	return u.Update(func(s *DocumentUpsert) {
+		s.ClearReport()
+	})
+}
+
+// UpdateSummary sets the "summary" field to the value that was provided on create.
+func (u *DocumentUpsertOne) UpdateSummary() *DocumentUpsertOne {
+	return u.Update(func(s *DocumentUpsert) {
+		s.UpdateSummary()
+	})
+}
+
+// ClearSummary clears the value of the "summary" field.
+func (u *DocumentUpsertOne) ClearSummary() *DocumentUpsertOne {
+	return u.Update(func(s *DocumentUpsert) {
+		s.ClearSummary()
 	})
 }
 
@@ -674,6 +804,39 @@ func (_c *DocumentCreateBulk) Save(ctx context.Context) ([]*Document, error) {
 							specs[i].SetField("archive_key", field.TypeString, k)
 						},
 					)
+				}
+				if value, ok := mutation.Report(); ok {
+					_blobDV, err := document.ValueScanner.Report.Value(value)
+					if err != nil {
+						return nil, fmt.Errorf("ent: encoding report: %w", err)
+					}
+					var _blobData []byte
+					switch v := _blobDV.(type) {
+					case []byte:
+						_blobData = v
+					case string:
+						_blobData = []byte(v)
+					default:
+						return nil, fmt.Errorf("ent: encoding report: expected []byte or string, got %T", _blobDV)
+					}
+					_blobs.Set(document.FieldReport, _blobData,
+						defaultBlobKey,
+						func(k string) {
+							nodes[i].report_key = &k
+							specs[i].SetField("report_key", field.TypeString, k)
+						},
+					)
+					nodes[i].Report = value
+				}
+				if value, ok := mutation.Summary(); ok {
+					_blobs.Set(document.FieldSummary, value,
+						defaultBlobKey,
+						func(k string) {
+							nodes[i].summary_key = &k
+							specs[i].SetField("summary_key", field.TypeString, k)
+						},
+					)
+					nodes[i].Summary = value
 				}
 				if i < len(mutators)-1 {
 					_, err = mutators[i+1].Mutate(root, _c.builders[i+1].mutation)
@@ -904,6 +1067,34 @@ func (u *DocumentUpsertBulk) UpdateDescription() *DocumentUpsertBulk {
 func (u *DocumentUpsertBulk) ClearDescription() *DocumentUpsertBulk {
 	return u.Update(func(s *DocumentUpsert) {
 		s.ClearDescription()
+	})
+}
+
+// UpdateReport sets the "report" field to the value that was provided on create.
+func (u *DocumentUpsertBulk) UpdateReport() *DocumentUpsertBulk {
+	return u.Update(func(s *DocumentUpsert) {
+		s.UpdateReport()
+	})
+}
+
+// ClearReport clears the value of the "report" field.
+func (u *DocumentUpsertBulk) ClearReport() *DocumentUpsertBulk {
+	return u.Update(func(s *DocumentUpsert) {
+		s.ClearReport()
+	})
+}
+
+// UpdateSummary sets the "summary" field to the value that was provided on create.
+func (u *DocumentUpsertBulk) UpdateSummary() *DocumentUpsertBulk {
+	return u.Update(func(s *DocumentUpsert) {
+		s.UpdateSummary()
+	})
+}
+
+// ClearSummary clears the value of the "summary" field.
+func (u *DocumentUpsertBulk) ClearSummary() *DocumentUpsertBulk {
+	return u.Update(func(s *DocumentUpsert) {
+		s.ClearSummary()
 	})
 }
 

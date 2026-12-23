@@ -1365,6 +1365,10 @@ func (f Field) MutationAppended() string {
 // A field can be required in one database, but optional in the other. e.g.,
 // in case a SchemaType was defined as "serial" for PostgreSQL, but "int" for SQLite.
 func (f Field) RequiredFor() (dialects []string) {
+	// A blob field's value goes to blob storage, whatever default its data column has.
+	if f.IsBlob() {
+		return f.cfg.Storage.Dialects
+	}
 	seen := make(map[string]struct{})
 	switch f.def.SchemaType[dialect.Postgres] {
 	case postgres.TypeSerial, postgres.TypeBigSerial, postgres.TypeSmallSerial:
@@ -1431,9 +1435,21 @@ func (f Field) IsBlobLazy() bool {
 }
 
 // IsBlobNoColumn reports whether this blob field has no SQL data column.
-// True for all blob fields except DualWrite.
+// True for all blob fields except DualWrite and BlobPreferred.
 func (f Field) IsBlobNoColumn() bool {
-	return f.IsBlob() && !f.def.BlobDualWrite
+	return f.IsBlob() && !f.def.BlobDualWrite && !f.def.BlobPreferred
+}
+
+// IsBlobPreferred reports whether this blob field moved from DualWrite to writing blob storage only.
+// Its data column is still read, for rows with no blob key, and set to its default on every write.
+func (f Field) IsBlobPreferred() bool {
+	return f.IsBlob() && f.def.BlobPreferred
+}
+
+// HasPredicates reports whether predicates on the field's column are generated. Among blob
+// fields, only non-lazy DualWrite fields hold their value in a column.
+func (f Field) HasPredicates() bool {
+	return !f.IsBlob() || f.def.BlobDualWrite && !f.def.BlobLazy
 }
 
 // IsBlobRefChecked reports whether cleanup must verify that no row still holds
@@ -1599,7 +1615,7 @@ func (t Type) HasBlobRefCheckedFields() bool {
 }
 
 // LoadOnScanFields returns non-lazy blob fields that auto-load from blob storage on scan.
-// For DualWrite fields, the blob value is preferred when a key exists; otherwise the column value is used.
+// For DualWrite and BlobPreferred fields, the blob value is preferred when a key exists; otherwise the column value is used.
 func (t Type) LoadOnScanFields() []*Field {
 	var fs []*Field
 	for _, f := range t.Fields {

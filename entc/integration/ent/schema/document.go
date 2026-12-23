@@ -12,6 +12,7 @@ import (
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema/field"
 )
 
@@ -19,6 +20,23 @@ import (
 type DocPayload struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
+}
+
+// docPayloadScanner encodes DocPayload values as JSON.
+var docPayloadScanner = field.ValueScannerFunc[*DocPayload, *sql.NullString]{
+	V: func(v *DocPayload) (driver.Value, error) {
+		return json.Marshal(v)
+	},
+	S: func(s *sql.NullString) (*DocPayload, error) {
+		if !s.Valid {
+			return nil, nil
+		}
+		var p DocPayload
+		if err := json.Unmarshal([]byte(s.String), &p); err != nil {
+			return nil, err
+		}
+		return &p, nil
+	},
 }
 
 // Document holds the schema definition for the Document entity.
@@ -52,21 +70,7 @@ func (Document) Fields() []ent.Field {
 				dialect.SQLite:   "json",
 			}).
 			GoType(&DocPayload{}).
-			ValueScanner(field.ValueScannerFunc[*DocPayload, *sql.NullString]{
-				V: func(v *DocPayload) (driver.Value, error) {
-					return json.Marshal(v)
-				},
-				S: func(s *sql.NullString) (*DocPayload, error) {
-					if !s.Valid {
-						return nil, nil
-					}
-					var p DocPayload
-					if err := json.Unmarshal([]byte(s.String), &p); err != nil {
-						return nil, err
-					}
-					return &p, nil
-				},
-			}).
+			ValueScanner(docPayloadScanner).
 			Optional(),
 		field.Blob("description").
 			GoType("").
@@ -75,5 +79,25 @@ func (Document) Fields() []ent.Field {
 			Lazy().
 			DualWrite().
 			Optional(),
+		// "report" moved from DualWrite to writing blob storage only, and still reads its data column.
+		field.Blob("report").
+			BlobPreferred(map[string]string{
+				dialect.MySQL:    "longblob",
+				dialect.Postgres: "jsonb",
+				dialect.SQLite:   "json",
+			}).
+			GoType(&DocPayload{}).
+			ValueScanner(docPayloadScanner).
+			Optional(),
+		// "summary" is a BlobPreferred field with a column default, which its writes set the column to.
+		// ent's migration sets no default on this column on MySQL, so it gets NULL there.
+		field.Blob("summary").
+			BlobPreferred(map[string]string{
+				dialect.MySQL:    "longtext",
+				dialect.Postgres: "text",
+				dialect.SQLite:   "text",
+			}).
+			Optional().
+			Annotations(entsql.Default("default")),
 	}
 }
