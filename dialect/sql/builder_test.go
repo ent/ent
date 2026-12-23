@@ -7,6 +7,7 @@ package sql
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -2181,6 +2182,51 @@ func TestWindowFunction_Select(t *testing.T) {
 	query, args := q.Query()
 	require.Equal(t, "SELECT *, (SUM(`posts`.`duration`) OVER (PARTITION BY `author_id` ORDER BY `id`)) AS `duration` FROM `posts`", query)
 	require.Nil(t, args)
+}
+
+func TestWindowBuilder_QueryTwice(t *testing.T) {
+	w := Window(func(b *Builder) {
+		b.WriteString("NTILE(").Arg(4).WriteByte(')')
+	}).PartitionBy("author_id").OrderBy("id")
+	w.SetDialect(dialect.Postgres)
+	for i := 0; i < 3; i++ {
+		query, args := w.Query()
+		require.Equal(t, `NTILE($1) OVER (PARTITION BY "author_id" ORDER BY "id")`, query)
+		require.Equal(t, []any{4}, args)
+	}
+
+	// Errors added by the window function are reported to the outer query.
+	s := Select().
+		AppendSelectExpr(Window(func(b *Builder) {
+			b.AddError(errors.New("invalid window"))
+		})).
+		From(Table("posts"))
+	s.Query()
+	require.EqualError(t, s.Err(), "invalid window")
+}
+
+func TestWithBuilder_QueryTwice(t *testing.T) {
+	for d, want := range map[string]string{
+		dialect.MySQL:    "WITH `ranked` AS (SELECT *, (ROW_NUMBER() OVER (PARTITION BY `f1` ORDER BY `id`)) AS `rn` FROM `t` WHERE `f2` = ?) SELECT * FROM `ranked` WHERE `rn` = ?",
+		dialect.Postgres: `WITH "ranked" AS (SELECT *, (ROW_NUMBER() OVER (PARTITION BY "f1" ORDER BY "id")) AS "rn" FROM "t" WHERE "f2" = $1) SELECT * FROM "ranked" WHERE "rn" = $2`,
+	} {
+		t.Run(d, func(t *testing.T) {
+			b := Dialect(d)
+			with := b.With("ranked").As(
+				b.Select().
+					AppendSelect("*").
+					AppendSelectExprAs(RowNumber().PartitionBy("f1").OrderBy("id"), "rn").
+					From(b.Table("t")).
+					Where(EQ("f2", "a")),
+			)
+			// The same CTE is shared between multiple queries.
+			for i := 0; i < 3; i++ {
+				query, args := b.Select().From(b.Table("ranked")).Where(EQ("rn", 1)).Prefix(with).Query()
+				require.Equal(t, want, query)
+				require.Equal(t, []any{"a", 1}, args)
+			}
+		})
+	}
 }
 
 func TestSelector_UnqualifiedColumns(t *testing.T) {
