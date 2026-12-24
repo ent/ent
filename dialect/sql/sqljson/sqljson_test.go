@@ -394,6 +394,20 @@ func TestWritePath(t *testing.T) {
 			input: sql.Dialect(dialect.MySQL).
 				Select("*").
 				From(sql.Table("users")).
+				Where(sqljson.ValueIn("a", []any{}, sqljson.Path("b"))),
+			wantQuery: "SELECT * FROM `users` WHERE FALSE",
+		},
+		{
+			input: sql.Dialect(dialect.MySQL).
+				Select("*").
+				From(sql.Table("users")).
+				Where(sqljson.ValueNotIn("a", []any{}, sqljson.Path("b"))),
+			wantQuery: "SELECT * FROM `users` WHERE NOT (FALSE)",
+		},
+		{
+			input: sql.Dialect(dialect.MySQL).
+				Select("*").
+				From(sql.Table("users")).
 				OrderExpr(
 					sqljson.LenPath("a", sqljson.Path("b")),
 				),
