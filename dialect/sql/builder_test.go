@@ -7,6 +7,7 @@ package sql
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -1486,17 +1487,33 @@ AND "users"."id1" < "users"."id2") AND "users"."id1" <= "users"."id2"`, "\n", ""
 }
 
 func TestBuilder_Err(t *testing.T) {
+	errInvalid := errors.New("invalid")
+	errUnexpected := errors.New("unexpected")
 	b := Select("i-")
 	require.NoError(t, b.Err())
-	b.AddError(fmt.Errorf("invalid"))
+	b.AddError(errInvalid)
 	require.EqualError(t, b.Err(), "invalid")
-	b.AddError(fmt.Errorf("unexpected"))
+	require.ErrorIs(t, b.Err(), errInvalid)
+	b.AddError(errUnexpected)
 	require.EqualError(t, b.Err(), "invalid; unexpected")
+	require.ErrorIs(t, b.Err(), errInvalid)
+	require.ErrorIs(t, b.Err(), errUnexpected)
 	b.Where(P(func(builder *Builder) {
-		builder.AddError(fmt.Errorf("inner"))
+		builder.AddError(fmt.Errorf("inner: %w", errors.New("cause")))
 	}))
 	_, _ = b.Query()
-	require.EqualError(t, b.Err(), "invalid; unexpected; inner")
+	require.EqualError(t, b.Err(), "invalid; unexpected; inner: cause")
+	require.ErrorIs(t, b.Err(), errInvalid)
+	require.ErrorIs(t, b.Err(), errUnexpected)
+	require.ErrorContains(t, b.Err(), "inner: cause")
+	// Err returns a snapshot of the errors collected at the time of the call.
+	err := b.Err()
+	joined, ok := err.(builderErrors)
+	require.True(t, ok)
+	require.Len(t, joined, 3)
+	b.AddError(errors.New("later"))
+	require.EqualError(t, err, "invalid; unexpected; inner: cause")
+	require.Len(t, joined, 3)
 }
 
 func TestSelector_OrderByExpr(t *testing.T) {
