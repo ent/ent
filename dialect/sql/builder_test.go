@@ -1499,6 +1499,36 @@ func TestBuilder_Err(t *testing.T) {
 	require.EqualError(t, b.Err(), "invalid; unexpected; inner")
 }
 
+func TestBuilder_NestedErr(t *testing.T) {
+	invalid := func() *Selector {
+		return Select("id").From(Table("t")).Where(P(func(b *Builder) {
+			b.AddError(fmt.Errorf("invalid"))
+		}))
+	}
+	t.Run("Select", func(t *testing.T) {
+		s := Select().From(Table("t")).Where(In("id", invalid()))
+		_, _ = s.Query()
+		require.EqualError(t, s.Err(), "invalid")
+	})
+	t.Run("Delete", func(t *testing.T) {
+		d := Delete("t").Where(Not(In("id", invalid())))
+		_, _ = d.Query()
+		require.EqualError(t, d.Err(), "invalid")
+	})
+	t.Run("UpdateWhere", func(t *testing.T) {
+		u := Update("t").Set("a", 1).Where(In("id", invalid()))
+		_, _ = u.Query()
+		require.EqualError(t, u.Err(), "invalid")
+	})
+	t.Run("UpdateSet", func(t *testing.T) {
+		u := Update("t").Set("a", P(func(b *Builder) {
+			b.AddError(fmt.Errorf("invalid"))
+		}))
+		_, _ = u.Query()
+		require.EqualError(t, u.Err(), "invalid")
+	})
+}
+
 func TestSelector_OrderByExpr(t *testing.T) {
 	query, args := Select("*").
 		From(Table("users")).
