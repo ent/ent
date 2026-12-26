@@ -659,6 +659,7 @@ func (u *UpdateBuilder) Query() (string, []any) {
 		b.WriteString(" LIMIT ")
 		b.WriteString(strconv.Itoa(*u.limit))
 	}
+	u.AddError(b.Err())
 	return b.String(), b.args
 }
 
@@ -3357,6 +3358,7 @@ func (b *Builder) Wrap(f func(*Builder)) *Builder {
 	nb.WriteByte(')')
 	b.WriteString(nb.String())
 	b.args = append(b.args, nb.args...)
+	b.errs = append(b.errs, nb.errs...)
 	b.total = nb.total
 	return b
 }
