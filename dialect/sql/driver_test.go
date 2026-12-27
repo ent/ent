@@ -91,3 +91,40 @@ func TestWithVars(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 	// No rows are returned, so no need to close them.
 }
+
+func TestWithVarSiblingContexts(t *testing.T) {
+	base := context.Background()
+	base = WithVar(base, "k1", "v1")
+	base = WithVar(base, "k2", "v2")
+	base = WithVar(base, "k3", "v3")
+	ctx1 := WithVar(base, "tenant", "tenant-a")
+	ctx2 := WithVar(base, "tenant", "tenant-b")
+	got1, ok := VarFromContext(ctx1, "tenant")
+	require.True(t, ok)
+	require.Equal(t, "tenant-a", got1, "sibling context must not overwrite ctx1")
+	got2, ok := VarFromContext(ctx2, "tenant")
+	require.True(t, ok)
+	require.Equal(t, "tenant-b", got2)
+	_, ok = VarFromContext(base, "tenant")
+	require.False(t, ok, "parent context must stay unchanged")
+}
+
+func TestWithVarsOnSQLConn(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+	sqlConn, err := db.Conn(context.Background())
+	require.NoError(t, err)
+	defer sqlConn.Close()
+	drv := NewDriver(dialect.Postgres, Conn{ExecQuerier: sqlConn, dialect: dialect.Postgres})
+	mock.ExpectExec("SET foo = 'bar'").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("INSERT INTO users DEFAULT VALUES").WillReturnResult(sqlmock.NewResult(0, 0))
+	err = drv.Exec(
+		WithVar(context.Background(), "foo", "bar"),
+		"INSERT INTO users DEFAULT VALUES",
+		[]any{},
+		nil,
+	)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
