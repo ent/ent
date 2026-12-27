@@ -2830,26 +2830,28 @@ func (w *WithBuilder) C(column string) string {
 
 // Query returns query representation of a `WITH` clause.
 func (w *WithBuilder) Query() (string, []any) {
-	w.WriteString("WITH ")
+	b := w.Builder.clone()
+	b.WriteString("WITH ")
 	if w.recursive {
-		w.WriteString("RECURSIVE ")
+		b.WriteString("RECURSIVE ")
 	}
 	for i, cte := range w.ctes {
 		if i > 0 {
-			w.Comma()
+			b.Comma()
 		}
-		w.Ident(cte.name)
+		b.Ident(cte.name)
 		if len(cte.columns) > 0 {
-			w.WriteByte('(')
-			w.IdentComma(cte.columns...)
-			w.WriteByte(')')
+			b.WriteByte('(')
+			b.IdentComma(cte.columns...)
+			b.WriteByte(')')
 		}
-		w.WriteString(" AS ")
-		w.Wrap(func(b *Builder) {
+		b.WriteString(" AS ")
+		b.Wrap(func(b *Builder) {
 			b.Join(cte.s)
 		})
 	}
-	return w.String(), w.args
+	w.AddError(b.Err())
+	return b.String(), b.args
 }
 
 // implement the table view interface.
@@ -2921,16 +2923,18 @@ func (w *WindowBuilder) OrderExpr(exprs ...Querier) *WindowBuilder {
 
 // Query returns query representation of the window function.
 func (w *WindowBuilder) Query() (string, []any) {
-	w.fn(&w.Builder)
-	w.WriteString(" OVER ")
-	w.Wrap(func(b *Builder) {
+	b := w.Builder.clone()
+	w.fn(&b)
+	b.WriteString(" OVER ")
+	b.Wrap(func(b *Builder) {
 		if w.partition != nil {
 			b.WriteString("PARTITION BY ")
 			w.partition(b)
 		}
 		joinOrder(w.order, b)
 	})
-	return w.Builder.String(), w.args
+	w.AddError(b.Err())
+	return b.String(), b.args
 }
 
 // Wrapper wraps a given Querier with different format.
