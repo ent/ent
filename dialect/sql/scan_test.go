@@ -359,6 +359,29 @@ func TestScanTypeOf(t *testing.T) {
 	require.IsType(t, (*any)(nil), tv)
 }
 
+func TestScanSlice_JSONStringValue(t *testing.T) {
+	// Some drivers (e.g. SQLite TEXT/JSON columns) return JSON as string
+	// rather than []byte; scanning it into a JSON field must not panic.
+	mock := sqlmock.NewRows([]string{"meta"}).
+		AddRow(`{"role":"admin"}`).
+		AddRow([]byte(`{"role":"user"}`)).
+		AddRow(nil)
+	var dst []struct {
+		Meta map[string]string
+	}
+	require.NoError(t, ScanSlice(toRows(mock), &dst))
+	require.Equal(t, []struct {
+		Meta map[string]string
+	}{
+		{Meta: map[string]string{"role": "admin"}},
+		{Meta: map[string]string{"role": "user"}},
+		{Meta: nil},
+	}, dst)
+
+	var j nullJSON
+	require.Error(t, j.Scan(int64(1)))
+}
+
 func toRows(mrows *sqlmock.Rows) *sql.Rows {
 	db, mock, _ := sqlmock.New()
 	mock.ExpectQuery("").WillReturnRows(mrows)
