@@ -94,7 +94,9 @@ type sessionVars struct {
 // WithVar returns a new context that holds the session variable to be executed before every query.
 func WithVar(ctx context.Context, name, value string) context.Context {
 	sv, _ := ctx.Value(ctxVarsKey{}).(sessionVars)
-	sv.vars = append(sv.vars, struct {
+	// Clip the capacity so appending never writes into a backing array
+	// shared with sibling contexts derived from the same parent.
+	sv.vars = append(sv.vars[:len(sv.vars):len(sv.vars)], struct {
 		k, v string
 	}{
 		k: name,
@@ -210,6 +212,13 @@ func (c Conn) maySetVars(ctx context.Context) (ExecQuerier, func() error, error)
 			return nil, nil, err
 		}
 		ex, cf = conn, conn.Close
+	default:
+		// *sql.Conn and custom ExecQuerier wrappers are already scoped
+		// to a single connection, like *sql.Tx.
+		if e == nil {
+			return nil, nil, errors.New("dialect/sql: nil ExecQuerier")
+		}
+		ex = e
 	}
 	for _, s := range sv.vars {
 		if _, ok := seen[s.k]; !ok {
