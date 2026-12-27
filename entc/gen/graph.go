@@ -18,6 +18,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template/parse"
 
 	"entgo.io/ent/dialect/sql/schema"
@@ -1189,9 +1190,15 @@ func (a assets) write() error {
 	return nil
 }
 
-// format runs "goimports" on all assets.
+// format runs "goimports" on all assets. The files are written back only after all of them were
+// processed: "goimports" looks for a missing import in the other files on disk, and one that is being
+// rewritten reads as empty, which drops the import without an error.
 func (a assets) format() error {
-	var wg errgroup.Group
+	var (
+		wg        errgroup.Group
+		mu        sync.Mutex
+		formatted = make(map[string][]byte, len(a.files))
+	)
 	wg.SetLimit(runtime.GOMAXPROCS(0))
 	for path, content := range a.files {
 		path, content := path, content
@@ -1200,13 +1207,16 @@ func (a assets) format() error {
 			if err != nil {
 				return fmt.Errorf("format file %s: %w", path, err)
 			}
-			if err := os.WriteFile(path, src, 0644); err != nil {
-				return fmt.Errorf("write file %s: %w", path, err)
-			}
+			mu.Lock()
+			defer mu.Unlock()
+			formatted[path] = src
 			return nil
 		})
 	}
-	return wg.Wait()
+	if err := wg.Wait(); err != nil {
+		return err
+	}
+	return assets{files: formatted}.write()
 }
 
 // expect panics if the condition is false.
