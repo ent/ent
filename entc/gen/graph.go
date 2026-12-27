@@ -202,6 +202,7 @@ func NewGraph(c *Config, schemas ...*load.Schema) (g *Graph, err error) {
 		g.addIndexes(schemas[i])
 	}
 	check(g.edgeSchemas(), "resolving edges")
+	initTemplates()
 	aliases(g)
 	g.defaults()
 	if c.Storage != nil && c.Storage.Init != nil {
