@@ -768,3 +768,25 @@ func TestEdgeFieldCollation(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "utf8mb4_bin", col.Collation)
 }
+
+// A file is written back only after all the files were processed, so that "goimports" never reads
+// one that is half written: a file that cannot be processed leaves every other as it was.
+func TestAssetsFormatWritesAfterAllAreProcessed(t *testing.T) {
+	dir := t.TempDir()
+	unformatted := []byte("package a\nvar  A = 1\n")
+	good, bad := filepath.Join(dir, "good.go"), filepath.Join(dir, "bad.go")
+	var a assets
+	a.add(good, unformatted)
+	require.NoError(t, a.write())
+	a.add(bad, []byte("package"))
+	require.ErrorContains(t, a.format(), bad)
+	content, err := os.ReadFile(good)
+	require.NoError(t, err)
+	require.Equal(t, string(unformatted), string(content))
+
+	delete(a.files, bad)
+	require.NoError(t, a.format())
+	content, err = os.ReadFile(good)
+	require.NoError(t, err)
+	require.Equal(t, "package a\n\nvar A = 1\n", string(content))
+}
