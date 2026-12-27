@@ -171,10 +171,21 @@ type nullJSON json.RawMessage
 
 // Scan implements the sql.Scanner interface.
 func (j *nullJSON) Scan(v interface{}) error {
-	if v == nil {
-		return nil
+	switch v := v.(type) {
+	case nil:
+		*j = nil
+	case []byte:
+		if v == nil {
+			*j = nil
+		} else {
+			*j = append(nullJSON{}, v...)
+		}
+	case string:
+		// Some drivers return JSON columns as string instead of []byte.
+		*j = append(nullJSON{}, v...)
+	default:
+		return fmt.Errorf("sql/scan: unsupported type %T for JSON value", v)
 	}
-	*j = v.([]byte)
 	return nil
 }
 
