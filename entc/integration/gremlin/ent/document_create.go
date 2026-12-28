@@ -72,6 +72,26 @@ func (_c *DocumentCreate) SetNillableDescription(v *string) *DocumentCreate {
 	return _c
 }
 
+// SetReport sets the "report" field.
+func (_c *DocumentCreate) SetReport(v *schema.DocPayload) *DocumentCreate {
+	_c.mutation.SetReport(v)
+	return _c
+}
+
+// SetSummary sets the "summary" field.
+func (_c *DocumentCreate) SetSummary(v []byte) *DocumentCreate {
+	_c.mutation.SetSummary(v)
+	return _c
+}
+
+// SetNillableSummary sets the "summary" field if the given value is not nil.
+func (_c *DocumentCreate) SetNillableSummary(v *[]byte) *DocumentCreate {
+	if v != nil {
+		_c.SetSummary(*v)
+	}
+	return _c
+}
+
 // Mutation returns the DocumentMutation object of the builder.
 func (_c *DocumentCreate) Mutation() *DocumentMutation {
 	return _c.mutation

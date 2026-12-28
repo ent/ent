@@ -33,12 +33,17 @@ const (
 	FieldDescription = "description"
 	// FieldArchive holds the string denoting the archive field in the database.
 	FieldArchive = "archive"
+	// FieldReport holds the string denoting the report field in the database.
+	FieldReport = "report"
+	// FieldSummary holds the string denoting the summary field in the database.
+	FieldSummary = "summary"
 )
 
 var (
 	// ValueScanner of all Document fields.
 	ValueScanner struct {
 		Payload field.TypeValueScanner[*schema.DocPayload]
+		Report  field.TypeValueScanner[*schema.DocPayload]
 	}
 )
 

@@ -179,6 +179,7 @@ var (
 		OrderByEdgeCount,
 		OrderByEdgeTerms,
 		OrderByFluent,
+		BlobPreferredDefault,
 	}
 )
 
