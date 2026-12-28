@@ -1204,12 +1204,121 @@ func (r *diffDriver) RealmDiff(_, _ *schema.Realm, _ ...schema.DiffOption) ([]sc
 // SchemaDiff creates the diff between two schemas, but includes "diff hooks".
 func (r *diffDriver) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
 	var d Differ = DiffFunc(func(current, desired *schema.Schema) ([]schema.Change, error) {
-		return r.Driver.SchemaDiff(current, desired, opts...)
+		changes, err := r.Driver.SchemaDiff(current, desired, opts...)
+		if err != nil {
+			return nil, err
+		}
+		return appendCheckChanges(changes, current, desired), nil
 	})
 	for i := len(r.hooks) - 1; i >= 0; i-- {
 		d = r.hooks[i](d)
 	}
 	return d.Diff(from, to)
+}
+
+// appendCheckChanges adds ModifyCheck changes for named CHECK constraints
+// whose expression changed. The Atlas diff engine compares named checks by
+// name only, unless DiffModeNormalized is set, which is not used by default
+// because it also disables driver-specific state normalization.
+func appendCheckChanges(changes []schema.Change, current, desired *schema.Schema) []schema.Change {
+	if current == nil || desired == nil {
+		return changes
+	}
+	currentTables := make(map[string]*schema.Table, len(current.Tables))
+	for _, t := range current.Tables {
+		currentTables[t.Name] = t
+	}
+	for _, to := range desired.Tables {
+		from, ok := currentTables[to.Name]
+		if !ok {
+			continue
+		}
+		fromChecks := make(map[string]*schema.Check)
+		for _, a := range from.Attrs {
+			if c, ok := a.(*schema.Check); ok && c.Name != "" {
+				fromChecks[c.Name] = c
+			}
+		}
+		for _, a := range to.Attrs {
+			toCheck, ok := a.(*schema.Check)
+			if !ok || toCheck.Name == "" {
+				continue
+			}
+			fromCheck, ok := fromChecks[toCheck.Name]
+			if !ok || checkExprEqual(fromCheck.Expr, toCheck.Expr) {
+				continue
+			}
+			var mt *schema.ModifyTable
+			for _, c := range changes {
+				if m, ok := c.(*schema.ModifyTable); ok && m.T.Name == to.Name {
+					mt = m
+					break
+				}
+			}
+			if mt != nil && hasModifyCheck(mt.Changes, toCheck.Name) {
+				continue
+			}
+			mc := &schema.ModifyCheck{From: fromCheck, To: toCheck}
+			if mt != nil {
+				mt.Changes = append(mt.Changes, mc)
+			} else {
+				changes = append(changes, &schema.ModifyTable{
+					T:       to,
+					Changes: []schema.Change{mc},
+				})
+			}
+		}
+	}
+	return changes
+}
+
+func hasModifyCheck(changes []schema.Change, name string) bool {
+	for _, c := range changes {
+		mc, ok := c.(*schema.ModifyCheck)
+		if !ok {
+			continue
+		}
+		if (mc.From != nil && mc.From.Name == name) || (mc.To != nil && mc.To.Name == name) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkExprEqual(a, b string) bool {
+	return a == b || trimOuterParens(a) == trimOuterParens(b)
+}
+
+func trimOuterParens(s string) string {
+	s = strings.TrimSpace(s)
+	for len(s) >= 2 && s[0] == '(' && s[len(s)-1] == ')' {
+		depth, quote, wraps := 0, byte(0), true
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if quote != 0 {
+				if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			switch c {
+			case '\'', '"', '`':
+				quote = c
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 && i != len(s)-1 {
+					wraps = false
+				}
+			}
+		}
+		if !wraps || depth != 0 {
+			break
+		}
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
 }
 
 // removeAttr is a temporary patch due to compiler errors we get by using the generic

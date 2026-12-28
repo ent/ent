@@ -446,6 +446,59 @@ func TestAtlas_StateReader(t *testing.T) {
 	)
 }
 
+func TestAtlas_CheckExprDiff(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open(dialect.SQLite, "file:checkexpr?mode=memory&_fk=1")
+	require.NoError(t, err)
+	items := func(expr string) *Table {
+		tbl := NewTable("items")
+		id := &Column{Name: "id", Type: field.TypeInt, Key: PrimaryKey}
+		score := &Column{Name: "score", Type: field.TypeInt}
+		tbl.PrimaryKey = []*Column{id}
+		tbl.AddColumn(id)
+		tbl.AddColumn(score)
+		tbl.Annotation = &entsql.Annotation{Checks: map[string]string{"chk_score_min": expr}}
+		return tbl
+	}
+	m, err := NewMigrate(db)
+	require.NoError(t, err)
+	require.NoError(t, m.Create(ctx, items("score >= 1")))
+
+	// No changes when the expression is unchanged.
+	var changes []schema.Change
+	m, err = NewMigrate(db, WithDiffHook(func(next Differ) Differ {
+		return DiffFunc(func(current, desired *schema.Schema) ([]schema.Change, error) {
+			cs, err := next.Diff(current, desired)
+			changes = cs
+			return cs, err
+		})
+	}))
+	require.NoError(t, err)
+	require.NoError(t, m.Create(ctx, items("score >= 1")))
+	require.Empty(t, changes)
+
+	// Modified expression is detected and applied.
+	m, err = NewMigrate(db, WithDiffHook(func(next Differ) Differ {
+		return DiffFunc(func(current, desired *schema.Schema) ([]schema.Change, error) {
+			cs, err := next.Diff(current, desired)
+			changes = cs
+			return cs, err
+		})
+	}))
+	require.NoError(t, err)
+	require.NoError(t, m.Create(ctx, items("score >= 15")))
+	require.Len(t, changes, 1)
+	mt, ok := changes[0].(*schema.ModifyTable)
+	require.True(t, ok)
+	require.Len(t, mt.Changes, 1)
+	mc, ok := mt.Changes[0].(*schema.ModifyCheck)
+	require.True(t, ok)
+	require.Equal(t, "(score >= 1)", mc.From.Expr)
+	require.Equal(t, "score >= 15", mc.To.Expr)
+	_, err = db.ExecContext(ctx, "INSERT INTO `items` (`score`) VALUES (10)")
+	require.Error(t, err)
+}
+
 func TestAtlas_ParallelCreate(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(10)
