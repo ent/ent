@@ -2129,6 +2129,34 @@ func TestReusePredicates(t *testing.T) {
 	}
 }
 
+func TestSelector_ClonePredicates(t *testing.T) {
+	for _, d := range []string{dialect.MySQL, dialect.Postgres, dialect.SQLite} {
+		for name, p := range map[string]func() *Predicate{
+			"LT":               func() *Predicate { return LT("a", 1) },
+			"LTE":              func() *Predicate { return LTE("a", 1) },
+			"GT":               func() *Predicate { return GT("a", 1) },
+			"GTE":              func() *Predicate { return GTE("a", 1) },
+			"Contains":         func() *Predicate { return Contains("a", "50%") },
+			"ContainsFold":     func() *Predicate { return ContainsFold("a", "50%") },
+			"ColumnsHasPrefix": func() *Predicate { return ColumnsHasPrefix("a", "b") },
+			"nested":           func() *Predicate { return And(Or(EQ("a", 1), GT("a", 2)), Not(Or(LT("b", 3), EQ("b", 4)))) },
+		} {
+			t.Run(d+"/"+name, func(t *testing.T) {
+				query, args := Dialect(d).Select().From(Table("t")).Where(p()).Query()
+				clone := Dialect(d).Select().From(Table("t")).Where(p()).Clone()
+				cloneQuery, cloneArgs := clone.Query()
+				require.NoError(t, clone.Err())
+				require.Equal(t, query, cloneQuery)
+				require.Equal(t, args, cloneArgs)
+			})
+		}
+	}
+	// A condition that is added to the clone does not change the precedence.
+	query, args := Select().From(Table("t")).Where(Or(EQ("a", 1), EQ("a", 2))).Clone().Where(EQ("b", 3)).Query()
+	require.Equal(t, "SELECT * FROM `t` WHERE (`a` = ? OR `a` = ?) AND `b` = ?", query)
+	require.Equal(t, []any{1, 2, 3}, args)
+}
+
 func TestBoolPredicates(t *testing.T) {
 	t1, t2 := Table("users"), Table("posts")
 	query, args := Select().

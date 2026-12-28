@@ -750,8 +750,7 @@ func (d *DeleteBuilder) Query() (string, []any) {
 // Predicate is a where predicate.
 type Predicate struct {
 	Builder
-	depth int
-	fns   []func(*Builder)
+	fns []func(*Builder)
 }
 
 // P creates a new predicate.
@@ -935,7 +934,7 @@ func LT(col string, value any) *Predicate {
 func (p *Predicate) LT(col string, arg any) *Predicate {
 	return p.Append(func(b *Builder) {
 		b.Ident(col)
-		p.WriteOp(OpLT)
+		b.WriteOp(OpLT)
 		p.arg(b, arg)
 	})
 }
@@ -959,7 +958,7 @@ func LTE(col string, value any) *Predicate {
 func (p *Predicate) LTE(col string, arg any) *Predicate {
 	return p.Append(func(b *Builder) {
 		b.Ident(col)
-		p.WriteOp(OpLTE)
+		b.WriteOp(OpLTE)
 		p.arg(b, arg)
 	})
 }
@@ -983,7 +982,7 @@ func GT(col string, value any) *Predicate {
 func (p *Predicate) GT(col string, arg any) *Predicate {
 	return p.Append(func(b *Builder) {
 		b.Ident(col)
-		p.WriteOp(OpGT)
+		b.WriteOp(OpGT)
 		p.arg(b, arg)
 	})
 }
@@ -1007,7 +1006,7 @@ func GTE(col string, value any) *Predicate {
 func (p *Predicate) GTE(col string, arg any) *Predicate {
 	return p.Append(func(b *Builder) {
 		b.Ident(col)
-		p.WriteOp(OpGTE)
+		b.WriteOp(OpGTE)
 		p.arg(b, arg)
 	})
 }
@@ -1195,8 +1194,8 @@ func (p *Predicate) escapedLike(col, left, right, word string) *Predicate {
 		w, escaped := escape(word)
 		b.Ident(col).WriteOp(OpLike)
 		b.Arg(left + w + right)
-		if p.dialect == dialect.SQLite && escaped {
-			p.WriteString(" ESCAPE ").Arg("\\")
+		if b.dialect == dialect.SQLite && escaped {
+			b.WriteString(" ESCAPE ").Arg("\\")
 		}
 	})
 }
@@ -1221,7 +1220,7 @@ func (p *Predicate) escapedLikeFold(col, left, substr, right string) *Predicate 
 			b.WriteString(f.String()).WriteString(" LIKE ")
 			b.Arg(left + strings.ToLower(w) + right)
 			if escaped {
-				p.WriteString(" ESCAPE ").Arg("\\")
+				b.WriteString(" ESCAPE ").Arg("\\")
 			}
 		}
 	})
@@ -1255,7 +1254,7 @@ func ColumnsHasPrefix(col, prefixC string) *Predicate {
 // ColumnsHasPrefix appends a new predicate that checks if the given column begins with the other column (prefix).
 func (p *Predicate) ColumnsHasPrefix(col, prefixC string) *Predicate {
 	return p.Append(func(b *Builder) {
-		switch p.dialect {
+		switch b.dialect {
 		case dialect.MySQL:
 			b.Ident(col)
 			b.WriteOp(OpLike)
@@ -1264,11 +1263,11 @@ func (p *Predicate) ColumnsHasPrefix(col, prefixC string) *Predicate {
 			b.Ident(col)
 			b.WriteOp(OpLike)
 			b.S("(REPLACE(REPLACE(").Ident(prefixC).S(", '_', '\\_'), '%', '\\%') || '%')")
-			if p.dialect == dialect.SQLite {
-				p.WriteString(" ESCAPE ").Arg("\\")
+			if b.dialect == dialect.SQLite {
+				b.WriteString(" ESCAPE ").Arg("\\")
 			}
 		default:
-			b.AddError(fmt.Errorf("ColumnsHasPrefix: unsupported dialect: %q", p.dialect))
+			b.AddError(fmt.Errorf("ColumnsHasPrefix: unsupported dialect: %q", b.dialect))
 		}
 	})
 }
@@ -1410,12 +1409,12 @@ func (p *Predicate) mayWrap(preds []*Predicate, b *Builder, op string) {
 	case n == 1:
 		b.Join(preds[0])
 		return
-	case n > 1 && p.depth != 0:
+	case n > 1 && b.depth != 0:
 		b.WriteByte('(')
 		defer b.WriteByte(')')
 	}
 	for i := range preds {
-		preds[i].depth = p.depth + 1
+		preds[i].depth = b.depth + 1
 		if i > 0 {
 			b.WriteByte(' ')
 			b.WriteString(op)
@@ -3041,6 +3040,7 @@ type Builder struct {
 	args      []any            // query parameters.
 	total     int              // total number of parameters in query tree.
 	errs      []error          // errors that added during the query construction.
+	depth     int              // nesting level of the predicate that is written to it.
 	qualifier string           // qualifier to prefix identifiers (e.g. table name).
 }
 
