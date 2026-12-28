@@ -3155,20 +3155,34 @@ func (b *Builder) writeSchema(schema string) {
 	}
 }
 
+// builderErrors joins the errors collected by a Builder while keeping the
+// original semicolon-separated message. Unwrap exposes the individual errors
+// so callers can use errors.Is and errors.As on them.
+type builderErrors []error
+
+func (e builderErrors) Error() string {
+	br := strings.Builder{}
+	for i := range e {
+		if i > 0 {
+			br.WriteString("; ")
+		}
+		br.WriteString(e[i].Error())
+	}
+	return br.String()
+}
+
+func (e builderErrors) Unwrap() []error {
+	return e
+}
+
 // Err returns a concatenated error of all errors encountered during
 // the query-building, or were added manually by calling AddError.
+// The returned error retains the individual errors for errors.Is and errors.As.
 func (b *Builder) Err() error {
 	if len(b.errs) == 0 {
 		return nil
 	}
-	br := strings.Builder{}
-	for i := range b.errs {
-		if i > 0 {
-			br.WriteString("; ")
-		}
-		br.WriteString(b.errs[i].Error())
-	}
-	return errors.New(br.String())
+	return builderErrors(append([]error(nil), b.errs...))
 }
 
 // An Op represents an operator.
