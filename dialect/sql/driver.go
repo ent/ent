@@ -10,6 +10,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -263,6 +264,47 @@ type (
 	// TxOptions holds the transaction options to be used in DB.BeginTx.
 	TxOptions = sql.TxOptions
 )
+
+// NullUint64 represents a uint64 that may be null. Unlike NullInt64, it can
+// hold values greater than math.MaxInt64 (e.g. MySQL BIGINT UNSIGNED columns).
+// NullUint64 implements the sql.Scanner interface so it can be used as a scan
+// destination, similar to the types above.
+type NullUint64 struct {
+	Uint64 uint64
+	Valid  bool // Valid is true if Uint64 is not NULL.
+}
+
+// Scan implements the sql.Scanner interface.
+func (n *NullUint64) Scan(value any) error {
+	var v sql.Null[uint64]
+	err := v.Scan(value)
+	if err != nil {
+		// Databases without unsigned integer types (e.g. SQLite or PostgreSQL) may
+		// hold negative values in unsigned fields. Keep the behavior of NullInt64,
+		// that wraps them around using the Go conversion rules, for compatibility.
+		var i sql.NullInt64
+		if i.Scan(value) != nil {
+			return err
+		}
+		v.V, v.Valid = uint64(i.Int64), i.Valid
+	}
+	n.Uint64, n.Valid = v.V, v.Valid
+	return nil
+}
+
+// Value implements the driver.Valuer interface.
+func (n NullUint64) Value() (driver.Value, error) {
+	switch {
+	case !n.Valid:
+		return nil, nil
+	case n.Uint64 <= math.MaxInt64:
+		// Unlike uint64, int64 is a valid driver.Value and accepted by all drivers.
+		return int64(n.Uint64), nil
+	default:
+		// Accepted only by drivers that support unsigned values (e.g. MySQL).
+		return n.Uint64, nil
+	}
+}
 
 // NullScanner implements the sql.Scanner interface such that it
 // can be used as a scan destination, similar to the types above.
