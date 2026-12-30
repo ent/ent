@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"entgo.io/ent/dialect/entsql"
+	"entgo.io/ent/dialect/sql/schema"
 	"entgo.io/ent/entc/load"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
@@ -510,6 +511,108 @@ func TestEnsureCorrectFK(t *testing.T) {
 	pet.Edges[0].Field = "owner_id"
 	_, err = NewGraph(&Config{Package: "entc/gen", Storage: drivers[0]}, user, pet)
 	require.NoError(t, err)
+}
+
+func TestGraph_TablesSkip(t *testing.T) {
+	skip := map[string]any{"EntSQL": entsql.Annotation{Skip: true}}
+	tables := func(t *testing.T, schemas ...*load.Schema) map[string]*schema.Table {
+		g, err := NewGraph(&Config{Package: "entc/gen", Storage: drivers[0]}, schemas...)
+		require.NoError(t, err)
+		all, err := g.Tables()
+		require.NoError(t, err)
+		byName := make(map[string]*schema.Table, len(all))
+		for _, table := range all {
+			byName[table.Name] = table
+		}
+		require.Len(t, byName, len(all))
+		return byName
+	}
+
+	t.Run("M2O", func(t *testing.T) {
+		ts := tables(t,
+			&load.Schema{
+				Name:        "Product",
+				Annotations: skip,
+				Fields:      []*load.Field{{Name: "id", Info: &field.TypeInfo{Type: field.TypeUint64}}},
+			},
+			&load.Schema{Name: "Category", Annotations: skip},
+			&load.Schema{
+				Name:   "Order",
+				Fields: []*load.Field{{Name: "product_id", Info: &field.TypeInfo{Type: field.TypeUint64}}},
+				Edges: []*load.Edge{
+					{Name: "product", Type: "Product", Unique: true, Required: true, Field: "product_id"},
+					{Name: "category", Type: "Category", Unique: true},
+				},
+				Indexes: []*load.Index{{Fields: []string{"product_id"}}},
+			},
+		)
+		require.Len(t, ts, 1)
+		orders := ts["orders"]
+		require.Empty(t, orders.ForeignKeys)
+		c, ok := orders.Column("product_id")
+		require.True(t, ok)
+		require.Equal(t, field.TypeUint64, c.Type)
+		require.False(t, c.Nullable)
+		require.Len(t, orders.Indexes, 1)
+		require.Equal(t, []*schema.Column{c}, orders.Indexes[0].Columns)
+		c, ok = orders.Column("order_category")
+		require.True(t, ok)
+		require.Equal(t, field.TypeInt, c.Type)
+		require.True(t, c.Nullable)
+	})
+
+	t.Run("O2M", func(t *testing.T) {
+		user := &load.Schema{Name: "User", Edges: []*load.Edge{{Name: "pets", Type: "Pet"}}}
+		pet := &load.Schema{Name: "Pet"}
+
+		// The referenced table is skipped.
+		user.Annotations = skip
+		ts := tables(t, user, pet)
+		require.Len(t, ts, 1)
+		require.True(t, ts["pets"].HasColumn("user_pets"))
+		require.Empty(t, ts["pets"].ForeignKeys)
+
+		// The table that holds the foreign-key is skipped.
+		user.Annotations, pet.Annotations = nil, skip
+		ts = tables(t, user, pet)
+		require.Len(t, ts, 1)
+		require.Len(t, ts["users"].Columns, 1)
+		require.Empty(t, ts["users"].ForeignKeys)
+	})
+
+	t.Run("M2M", func(t *testing.T) {
+		user := &load.Schema{Name: "User", Edges: []*load.Edge{{Name: "groups", Type: "Group"}}}
+		group := &load.Schema{Name: "Group", Edges: []*load.Edge{{Name: "users", Type: "User", RefName: "groups", Inverse: true}}}
+
+		user.Annotations = skip
+		ts := tables(t, user, group)
+		require.Len(t, ts, 2)
+		join := ts["user_groups"]
+		require.Len(t, join.Columns, 2)
+		require.Len(t, join.ForeignKeys, 1)
+		require.Equal(t, ts["groups"], join.ForeignKeys[0].RefTable)
+
+		user.Annotations, group.Annotations = nil, skip
+		ts = tables(t, user, group)
+		require.Len(t, ts, 2)
+		join = ts["user_groups"]
+		require.Len(t, join.Columns, 2)
+		require.Len(t, join.ForeignKeys, 1)
+		require.Equal(t, ts["users"], join.ForeignKeys[0].RefTable)
+
+		// Both sides are skipped.
+		user.Annotations = skip
+		require.Empty(t, tables(t, user, group))
+	})
+
+	t.Run("Indexes", func(t *testing.T) {
+		require.Empty(t, tables(t, &load.Schema{
+			Name:        "User",
+			Annotations: skip,
+			Fields:      []*load.Field{{Name: "name", Info: &field.TypeInfo{Type: field.TypeString}}},
+			Indexes:     []*load.Index{{Fields: []string{"name"}}},
+		}))
+	})
 }
 
 func TestGraph_Gen(t *testing.T) {

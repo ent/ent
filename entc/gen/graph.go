@@ -669,10 +669,6 @@ func (g *Graph) Tables() (all []*schema.Table, err error) {
 		}
 	}
 	for _, n := range g.Nodes {
-		// Skip edge processing for schemas marked with Skip annotation.
-		if ant := n.EntSQL(); ant != nil && ant.Skip {
-			continue
-		}
 		// Foreign key and its reference, or a join table.
 		for _, e := range n.Edges {
 			if e.IsInverse() {
@@ -683,17 +679,21 @@ func (g *Graph) Tables() (all []*schema.Table, err error) {
 				// The "owner" is the table that owns the relation (we set
 				// the foreign-key on) and "ref" is the referenced table.
 				owner, ref := tables[e.Rel.Table], tables[n.Table()]
-				// Skip if either table is nil (e.g., skipped from migration).
-				if owner == nil || ref == nil {
-					continue
+				if owner == nil {
+					continue // Skipped from migration.
 				}
-				column := fkColumn(e, owner, ref.PrimaryKey[0])
+				column := fkColumn(e, owner, n.ID.PK())
 				// If it's not a circular reference (self-referencing table),
 				// and the inverse edge is required, make it non-nullable.
 				if n != e.Type && e.Ref != nil && !e.Ref.Optional {
 					column.Nullable = false
 				}
 				mayAddColumn(owner, column)
+				// The column is still needed by the generated code if the referenced
+				// table is skipped from migration, but it cannot be constrained.
+				if ref == nil {
+					continue
+				}
 				owner.AddForeignKey(&schema.ForeignKey{
 					RefTable:   ref,
 					OnDelete:   deleteAction(e, column),
@@ -703,17 +703,21 @@ func (g *Graph) Tables() (all []*schema.Table, err error) {
 				})
 			case M2O:
 				ref, owner := tables[e.Type.Table()], tables[e.Rel.Table]
-				// Skip if either table is nil (e.g., skipped from migration).
-				if ref == nil || owner == nil {
-					continue
+				if owner == nil {
+					continue // Skipped from migration.
 				}
-				column := fkColumn(e, owner, ref.PrimaryKey[0])
+				column := fkColumn(e, owner, e.Type.ID.PK())
 				// If it's not a circular reference (self-referencing table),
 				// and the edge is non-optional (required), make it non-nullable.
 				if n != e.Type && !e.Optional {
 					column.Nullable = false
 				}
 				mayAddColumn(owner, column)
+				// The column is still needed by the generated code if the referenced
+				// table is skipped from migration, but it cannot be constrained.
+				if ref == nil {
+					continue
+				}
 				owner.AddForeignKey(&schema.ForeignKey{
 					RefTable:   ref,
 					OnDelete:   deleteAction(e, column),
@@ -727,9 +731,8 @@ func (g *Graph) Tables() (all []*schema.Table, err error) {
 					continue
 				}
 				t1, t2 := tables[n.Table()], tables[e.Type.Table()]
-				// Skip if either table is nil (e.g., skipped from migration).
-				if t1 == nil || t2 == nil {
-					continue
+				if t1 == nil && t2 == nil {
+					continue // Both sides are skipped from migration.
 				}
 				c1 := &schema.Column{Name: e.Rel.Columns[0], Type: field.TypeInt, SchemaType: n.ID.def.SchemaType}
 				if ref := n.ID; ref.UserDefined {
@@ -743,7 +746,7 @@ func (g *Graph) Tables() (all []*schema.Table, err error) {
 				}
 				ant := e.EntSQL()
 				s1, s2 := fkSymbols(e, c1, c2)
-				all = append(all, &schema.Table{
+				join := &schema.Table{
 					Name: e.Rel.Table,
 					// Join tables get the position of the edge owner.
 					Pos: n.Pos(),
@@ -761,27 +764,31 @@ func (g *Graph) Tables() (all []*schema.Table, err error) {
 					Annotation: ant,
 					Columns:    []*schema.Column{c1, c2},
 					PrimaryKey: []*schema.Column{c1, c2},
-					ForeignKeys: []*schema.ForeignKey{
-						{
-							RefTable:   t1,
-							OnDelete:   schema.Cascade,
-							Columns:    []*schema.Column{c1},
-							RefColumns: []*schema.Column{t1.PrimaryKey[0]},
-							Symbol:     s1,
-						},
-						{
-							RefTable:   t2,
-							OnDelete:   schema.Cascade,
-							Columns:    []*schema.Column{c2},
-							RefColumns: []*schema.Column{t2.PrimaryKey[0]},
-							Symbol:     s2,
-						},
-					},
-				})
+				}
+				// Skip the constraint if the referenced table is skipped from migration.
+				if t1 != nil {
+					join.AddForeignKey(&schema.ForeignKey{
+						RefTable:   t1,
+						OnDelete:   schema.Cascade,
+						Columns:    []*schema.Column{c1},
+						RefColumns: []*schema.Column{t1.PrimaryKey[0]},
+						Symbol:     s1,
+					})
+				}
+				if t2 != nil {
+					join.AddForeignKey(&schema.ForeignKey{
+						RefTable:   t2,
+						OnDelete:   schema.Cascade,
+						Columns:    []*schema.Column{c2},
+						RefColumns: []*schema.Column{t2.PrimaryKey[0]},
+						Symbol:     s2,
+					})
+				}
+				all = append(all, join)
 			}
 		}
-		if n.HasCompositeID() {
-			if err := addCompositePK(tables[n.Table()], n); err != nil {
+		if t := tables[n.Table()]; t != nil && n.HasCompositeID() {
+			if err := addCompositePK(t, n); err != nil {
 				return nil, err
 			}
 		}
@@ -789,6 +796,9 @@ func (g *Graph) Tables() (all []*schema.Table, err error) {
 	// Append indexes to tables after all columns were added (including relation columns).
 	for _, n := range g.Nodes {
 		table := tables[n.Table()]
+		if table == nil {
+			continue // Skipped from migration.
+		}
 		for _, idx := range n.Indexes {
 			table.AddIndex(idx.Name, idx.Unique, idx.Columns)
 			// Set the entsql.IndexAnnotation from the schema if exists.
