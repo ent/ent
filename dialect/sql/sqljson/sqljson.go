@@ -235,6 +235,9 @@ func StringContains(column string, sub string, opts ...Option) *sql.Predicate {
 //
 //	sqljson.ValueIn("a", []any{1, 2, 3}, sqljson.Path("b"))
 func ValueIn(column string, args []any, opts ...Option) *sql.Predicate {
+	if len(args) == 0 {
+		return sql.In(column)
+	}
 	return valueInOp(column, args, opts, sql.OpIn)
 }
 
