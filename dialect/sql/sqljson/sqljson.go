@@ -409,6 +409,8 @@ func Append[T any](u *sql.UpdateBuilder, column string, elems []T, opts ...Optio
 type Option func(*PathOptions)
 
 // Path sets the path to the JSON value of a column.
+// The path should be statically defined by the schema.
+// Do not construct it from untrusted user input.
 //
 //	ValuePath(b, "column", Path("a", "b", "[1]", "c"))
 func Path(path ...string) Option {
@@ -418,6 +420,8 @@ func Path(path ...string) Option {
 }
 
 // DotPath is similar to Path, but accepts string with dot format.
+// The path should be statically defined by the schema.
+// Do not construct it from untrusted user input.
 //
 //	ValuePath(b, "column", DotPath("a.b.c"))
 //	ValuePath(b, "column", DotPath("a.b[2].c"))
