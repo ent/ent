@@ -250,6 +250,13 @@ func (User) Indexes() []ent.Index {
 			Annotations(
 				entsql.OpClass("bpchar_pattern_ops"),
 			),
+		// For PostgreSQL 15 and above, a unique index can
+		// treat NULL values as equal (NULLS NOT DISTINCT).
+		index.Fields("team", "handle").
+			Unique().
+			Annotations(
+				entsql.NullsNotDistinct(),
+			),
     }
 }
 ```
@@ -277,6 +284,9 @@ CREATE INDEX "users_nickname" ON "users" ("nickname") WHERE "active"
 
 -- PostgreSQL only.
 CREATE INDEX "users_phone" ON "users" ("phone" bpchar_pattern_ops)
+
+-- PostgreSQL 15 and above only.
+CREATE UNIQUE INDEX "users_team_handle" ON "users" ("team", "handle") NULLS NOT DISTINCT
 ```
 
 ## Functional Indexes

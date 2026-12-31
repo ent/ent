@@ -249,6 +249,17 @@ func (d *Postgres) atIndex(idx1 *Index, t2 *schema.Table, idx2 *schema.Index) er
 	if idx1.Annotation != nil && idx1.Annotation.Where != "" {
 		idx2.AddAttrs(&postgres.IndexPredicate{P: idx1.Annotation.Where})
 	}
+	if idx1.Annotation != nil && idx1.Annotation.NullsNotDistinct {
+		// Unlike an index option that only affects performance, this one changes which
+		// rows the index accepts. Hence, fail instead of silently dropping it.
+		if !idx1.Unique {
+			return fmt.Errorf("NULLS NOT DISTINCT is allowed only on unique indexes, but index %q is not unique", idx1.Name)
+		}
+		if compareVersions(d.version, "15.0.0") < 0 {
+			return fmt.Errorf("NULLS NOT DISTINCT of index %q requires PostgreSQL 15 or above, got %s", idx1.Name, d.version)
+		}
+		idx2.AddAttrs(&postgres.IndexNullsDistinct{V: false})
+	}
 	return nil
 }
 
