@@ -155,6 +155,18 @@ func (tx *Tx) OnRollback(f RollbackHook) {
 	txDriver.mu.Unlock()
 }
 
+// Underlying returns the transaction of the driver that the Tx was started from,
+// for code outside ent that must run in the same transaction. For example, the
+// sql dialect returns a *sql.Tx from "entgo.io/ent/dialect/sql", which holds the
+// *sql.Tx from "database/sql":
+//
+//	stdTx := tx.Underlying().(*entsql.Tx).Tx.(*sql.Tx)
+//
+// Commit or roll back the transaction through Tx, so its hooks run.
+func (tx *Tx) Underlying() dialect.Tx {
+	return tx.config.driver.(*txDriver).tx
+}
+
 // Client returns a Client that binds to current transaction.
 func (tx *Tx) Client() *Client {
 	tx.clientOnce.Do(func() {

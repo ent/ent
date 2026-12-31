@@ -1702,6 +1702,19 @@ func Tx(t *testing.T, client *ent.Client) {
 		require.Error(t, err, "cannot start a transaction within a transaction")
 		require.NoError(t, tx.Rollback())
 	})
+	t.Run("Underlying", func(t *testing.T) {
+		before := client.Node.Query().CountX(ctx)
+		tx, err := client.Tx(ctx)
+		require.NoError(t, err)
+		tx.Node.Create().ExecX(ctx)
+		stdTx, ok := tx.Underlying().(*sql.Tx).Tx.(*stdsql.Tx)
+		require.True(t, ok, "the sql dialect's transaction holds a *sql.Tx")
+		var n int
+		require.NoError(t, stdTx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+node.Table).Scan(&n))
+		require.Equal(t, before+1, n, "the underlying transaction sees the writes of the Tx")
+		require.NoError(t, tx.Rollback())
+		require.Equal(t, before, client.Node.Query().CountX(ctx), "rollback should discard all changes")
+	})
 	t.Run("UpdateOne concurrently changed", func(t *testing.T) {
 		// A concurrent writer waits for the transaction's lock in SQLite.
 		skip(t, "SQLite")
